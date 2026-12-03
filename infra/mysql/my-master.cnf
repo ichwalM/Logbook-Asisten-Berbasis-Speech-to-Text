@@ -1,0 +1,60 @@
+# MySQL 8.0 InnoDB Cluster Member 3 (VM_MASTER — Low-RAM Quorum Member, Weight 30)
+# Tuned specifically for VM_MASTER (~1.9 GiB RAM with existing Nginx + old MySQL).
+# Uses group_replication_communication_stack = MYSQL on private SQL port 3307
+# (zero conflict with legacy MySQL on 3306/33060; no separate XCOM port needed).
+[mysqld]
+server_id = 3
+port = 3307
+mysqlx_port = 33062
+report_port = 3307
+
+# Character set & engine rules required by InnoDB Cluster
+character_set_server = utf8mb4
+collation_server = utf8mb4_unicode_ci
+default_storage_engine = InnoDB
+disabled_storage_engines = "MyISAM,BLACKHOLE,FEDERATED,ARCHIVE,MEMORY"
+
+# GTID & Binary Logging (mandatory for Group Replication)
+gtid_mode = ON
+enforce_gtid_consistency = ON
+log_bin = mysql-bin
+binlog_format = ROW
+binlog_checksum = NONE
+binlog_transaction_dependency_tracking = WRITESET
+binlog_expire_logs_seconds = 259200
+
+# Group Replication (MYSQL stack on port 3307; lowest election weight = 30)
+loose_group_replication_communication_stack = MYSQL
+loose_group_replication_single_primary_mode = ON
+loose_group_replication_enforce_update_everywhere_checks = OFF
+loose_group_replication_member_weight = 30
+loose_group_replication_autorejoin_tries = 3
+
+# Performance Schema MUST stay ON for InnoDB Cluster Group Replication metadata,
+# tuned aggressively for minimal memory overhead on ~1.9 GiB RAM VM_MASTER.
+performance_schema = ON
+performance_schema_max_table_instances = 200
+performance_schema_max_table_handles = 200
+performance_schema_max_digest_length = 256
+performance_schema_max_sql_text_length = 256
+performance_schema_events_statements_history_size = 5
+performance_schema_events_statements_history_long_size = 50
+performance_schema_accounts_size = 32
+performance_schema_hosts_size = 32
+performance_schema_users_size = 32
+
+# Low-RAM InnoDB & connection tuning
+innodb_buffer_pool_size = 128M
+innodb_buffer_pool_instances = 1
+innodb_log_buffer_size = 8M
+innodb_redo_log_capacity = 64M
+innodb_flush_log_at_trx_commit = 1
+max_connections = 60
+table_open_cache = 200
+table_definition_cache = 200
+tmp_table_size = 16M
+max_heap_table_size = 16M
+sort_buffer_size = 512K
+read_buffer_size = 256K
+join_buffer_size = 256K
+skip_name_resolve = ON

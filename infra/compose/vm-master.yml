@@ -1,0 +1,147 @@
+# ==============================================================================
+# VM_MASTER (100.118.113.122) — Ingress #1, MySQL Quorum Member 3, Monitor #1
+# ==============================================================================
+# Resource & Port Constraints:
+#   - ~1.9 GiB RAM total on VM_MASTER alongside existing Nginx (:80) & old MySQL (:3306).
+#   - Caddy listens on 127.0.0.1:${CADDY_HTTP_PORT:-8080} (zero conflict with :80).
+#   - MySQL node 3 uses group_replication_communication_stack=MYSQL on SQL port
+#     3307 (report_port=3307; zero conflict with legacy :3306; no XCOM port needed).
+#   - Full-topology Monitor #1 on VM_MASTER serves GET /status/v1 (26 stable IDs)
+#     and owns Telegram alerts for VM1 and VM2.
+# ==============================================================================
+name: presensi-master
+
+services:
+  caddy:
+    build:
+      context: ../..
+      dockerfile: infra/caddy/Dockerfile
+      args:
+        VITE_USE_MOCK: "false"
+        VITE_API_BASE_URL: ""
+    container_name: presensi-caddy-master
+    restart: unless-stopped
+    mem_limit: 96m
+    environment:
+      CADDY_HTTP_PORT: ${CADDY_HTTP_PORT:-8080}
+      API_UPSTREAM_1: ${VM1_TAILSCALE_IP:-100.125.42.2}:${API_HOST_PORT:-3100}
+      API_UPSTREAM_2: ${VM2_TAILSCALE_IP:-100.110.1.65}:${API_HOST_PORT:-3100}
+      MONITOR_UPSTREAM_1: monitor-master:3200
+      MONITOR_UPSTREAM_2: ${VM1_TAILSCALE_IP:-100.125.42.2}:${MONITOR_HEALTH_HOST_PORT:-3210}
+    ports:
+      - "127.0.0.1:${CADDY_HTTP_PORT:-8080}:${CADDY_HTTP_PORT:-8080}"
+    volumes:
+      - ../caddy/Caddyfile.master:/etc/caddy/Caddyfile:ro
+      - caddy_master_data:/data
+      - caddy_master_config:/config
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:${CADDY_HTTP_PORT:-8080}/caddy-health || exit 1"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+    networks:
+      - ingress_net
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: presensi-cloudflared-master
+    restart: unless-stopped
+    mem_limit: 96m
+    # Internal-only metrics/readiness server on ingress_net (:2000/ready) — NEVER published on host
+    command: tunnel --no-autoupdate --metrics 0.0.0.0:2000 run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?CLOUDFLARE_TUNNEL_TOKEN is required}
+    depends_on:
+      caddy:
+        condition: service_healthy
+    networks:
+      - ingress_net
+
+  mysql-node3:
+    image: mysql:8.0
+    container_name: presensi-mysql-node3
+    restart: unless-stopped
+    network_mode: host
+    mem_limit: 512m
+    command:
+      - --bind-address=${VM_MASTER_TAILSCALE_IP:-100.118.113.122},127.0.0.1
+      - --report-host=${VM_MASTER_TAILSCALE_IP:-100.118.113.122}
+      - --port=${MYSQL_HOST_PORT:-3307}
+      - --report-port=${MYSQL_HOST_PORT:-3307}
+      - --mysqlx-port=${MYSQL_X_PORT:-33062}
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD is required}
+      MYSQL_ROOT_HOST: "%"
+    volumes:
+      - ../mysql/my-master.cnf:/etc/mysql/conf.d/cluster.cnf:ro
+      - mysql_master_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -P ${MYSQL_HOST_PORT:-3307} -u root -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 15s
+      timeout: 5s
+      start_period: 40s
+      retries: 6
+
+  monitor-master:
+    build:
+      context: ../monitor
+      dockerfile: Dockerfile
+    container_name: presensi-monitor-master
+    restart: unless-stopped
+    mem_limit: 96m
+    environment:
+      MONITOR_NODE_ID: monitor-master
+      MONITOR_SOURCE_NAME: VM_MASTER
+      MONITOR_LOCAL_HOST_ID: vm-master
+      MONITOR_PUBLIC_STATUS_ENABLED: "true"
+      MONITOR_TELEGRAM_ENABLED: "true"
+      MONITOR_STATE_FILE: /data/monitor-state.json
+      MONITOR_INTERNAL_TOKEN: ${MONITOR_INTERNAL_TOKEN:?MONITOR_INTERNAL_TOKEN is required}
+      MONITOR_PORT: 3200
+      MONITOR_INTERVAL_SEC: ${MONITOR_INTERVAL_SEC:-15}
+      MONITOR_FAILURE_THRESHOLD: ${MONITOR_FAILURE_THRESHOLD:-3}
+      MONITOR_TIMEOUT_MS: ${MONITOR_TIMEOUT_MS:-5000}
+      MONITOR_STATUS_MAX_AGE_SEC: ${MONITOR_STATUS_MAX_AGE_SEC:-45}
+      MONITOR_PEER_FRESH_MAX_AGE_SEC: ${MONITOR_PEER_FRESH_MAX_AGE_SEC:-45}
+      MONITOR_DRY_RUN: ${MONITOR_DRY_RUN:-true}
+      MONITOR_STATUS_PAGE_URL: ${STAGING_PUBLIC_URL:-https://staging.farming403.my.id}/#arsitektur
+      PUBLIC_INGRESS_HEALTH_URL: ${STAGING_PUBLIC_URL:-https://staging.farming403.my.id}/caddy-health
+      HTTP_USER_AGENT: ${HTTP_USER_AGENT:-PresensiAsistenWorker/1.0 (+https://staging.farming403.my.id)}
+      NINEROUTER_A_BASE_URL: ${NINEROUTER_A_BASE_URL:-}
+      NINEROUTER_A_API_KEY: ${NINEROUTER_A_API_KEY:-}
+      ROUTER_A_PROBE_PATH: ${ROUTER_A_PROBE_PATH:-/models/stt}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      MONITOR_LOCAL_PROBES_JSON: >-
+        [
+          {"id":"caddy-master","kind":"http","url":"http://caddy:${CADDY_HTTP_PORT:-8080}/caddy-health"},
+          {"id":"tunnel-master","kind":"http","url":"http://cloudflared:2000/ready"},
+          {"id":"mysql-node3","kind":"tcp","host":"${VM_MASTER_TAILSCALE_IP:-100.118.113.122}","port":${MYSQL_HOST_PORT:-3307}}
+        ]
+      MONITOR_HOST_SSH_PROBES_JSON: >-
+        {
+          "vm1":{"host":"${VM1_TAILSCALE_IP:-100.125.42.2}","port":${VM1_REACHABILITY_PORT:-22}},
+          "vm2":{"host":"${VM2_TAILSCALE_IP:-100.110.1.65}","port":${VM2_REACHABILITY_PORT:-22}}
+        }
+      MONITOR_PEERS_JSON: >-
+        [
+          {"hostId":"vm1","monitorId":"monitor-vm1","url":"http://${VM1_TAILSCALE_IP:-100.125.42.2}:${MONITOR_HEALTH_HOST_PORT:-3210}"},
+          {"hostId":"vm2","monitorId":"monitor-vm2","url":"http://${VM2_TAILSCALE_IP:-100.110.1.65}:${MONITOR_HEALTH_HOST_PORT:-3210}"}
+        ]
+    ports:
+      - "${VM_MASTER_TAILSCALE_IP:-100.118.113.122}:${MONITOR_HEALTH_HOST_PORT:-3210}:3200"
+      - "127.0.0.1:${MONITOR_HEALTH_HOST_PORT:-3210}:3200"
+    volumes:
+      - monitor_master_data:/data
+    networks:
+      - ingress_net
+
+networks:
+  ingress_net:
+    driver: bridge
+
+volumes:
+  caddy_master_data:
+  caddy_master_config:
+  mysql_master_data:
+  monitor_master_data:

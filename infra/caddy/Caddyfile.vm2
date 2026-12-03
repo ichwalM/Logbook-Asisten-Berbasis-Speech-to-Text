@@ -1,0 +1,81 @@
+# Caddyfile — VM2 Ingress #2 (behind Cloudflare Tunnel #2)
+# Listens on private port {$CADDY_HTTP_PORT:8080} so it never conflicts with VM2's legacy services.
+# Serves local copy of built Admin Web at / and load-balances /api/v1/* across VM1 (Tailscale) and VM2 (local/Tailscale).
+{
+	auto_https off
+	admin off
+}
+
+:{$CADDY_HTTP_PORT:8080} {
+	encode gzip zstd
+
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Ingress-Node "vm2"
+	}
+
+	handle /caddy-health {
+		respond "ok" 200
+	}
+
+	# Public live status snapshot (26 stable IDs) — directly served by dual monitors
+	# over Tailscale, completely independent of NestJS API & MySQL.
+	handle /status/v1 {
+		@not_get_head not method GET HEAD
+		respond @not_get_head 405
+
+		reverse_proxy {$MONITOR_UPSTREAM_1:100.118.113.122:3210} {$MONITOR_UPSTREAM_2:100.125.42.2:3210} {
+			lb_policy first
+			lb_try_duration 4s
+			lb_try_interval 250ms
+
+			health_uri /status/v1
+			health_interval 5s
+			health_timeout 3s
+			health_status 200
+
+			fail_duration 10s
+			max_fails 1
+			unhealthy_status 500 502 503 504
+		}
+	}
+
+	handle /api/v1/* {
+		reverse_proxy {$API_UPSTREAM_1:100.125.42.2:3100} {$API_UPSTREAM_2:api-2:3000} {
+			lb_policy round_robin
+			lb_try_duration 5s
+			lb_try_interval 250ms
+
+			health_uri /api/v1/health
+			health_interval 5s
+			health_timeout 3s
+			health_status 200
+
+			fail_duration 10s
+			max_fails 2
+			unhealthy_status 500 502 503 504
+
+			header_up Host {http.request.host}
+			header_up X-Real-IP {http.request.header.CF-Connecting-IP}
+			header_up X-Forwarded-Proto {http.request.header.X-Forwarded-Proto}
+		}
+	}
+
+	handle /health {
+		reverse_proxy {$API_UPSTREAM_1:100.125.42.2:3100} {$API_UPSTREAM_2:api-2:3000} {
+			lb_policy round_robin
+			health_uri /api/v1/health
+			health_interval 5s
+			health_timeout 3s
+			health_status 200
+		}
+	}
+
+	handle {
+		root * /srv/admin_web
+		try_files {path} /index.html
+		file_server
+	}
+}

@@ -1,0 +1,65 @@
+{
+  "timestamp": "2026-12-02T14:53:48.772Z",
+  "results": [
+    {
+      "name": "staging.env: mode 600, all required keys populated, MONITOR_DRY_RUN=true & non-secret Stage 3 defaults",
+      "status": "PASS",
+      "elapsedMs": 2,
+      "detail": "mode=600; 56 required keys populated; DEPLOY_REMOTE_DIR=presensi-asisten, VM2_CADDY_HOST_PORT=18080, MONITOR_DRY_RUN=true, ROUTER_B_MODE=disabled"
+    },
+    {
+      "name": "silent staging compose config: infra/compose/vm-master.yml",
+      "status": "PASS",
+      "elapsedMs": 106,
+      "detail": "validated with zero secret output"
+    },
+    {
+      "name": "silent staging compose config: infra/compose/vm1.yml",
+      "status": "PASS",
+      "elapsedMs": 82,
+      "detail": "validated with zero secret output"
+    },
+    {
+      "name": "silent staging compose config: infra/compose/vm2.yml",
+      "status": "PASS",
+      "elapsedMs": 65,
+      "detail": "validated with zero secret output"
+    },
+    {
+      "name": "vm2.yml Caddy port rendering: 127.0.0.1:18080:8080 host bind & internal caddy:8080",
+      "status": "PASS",
+      "elapsedMs": 68,
+      "detail": "Rendered vm2.yml caddy -> host 127.0.0.1:18080 -> container :8080 (CADDY_HTTP_PORT=8080)"
+    },
+    {
+      "name": "deploy.sh sync-env all --dry-run (default presensi-asisten path, VM2_CADDY_HOST_PORT, chmod 600)",
+      "status": "PASS",
+      "elapsedMs": 92,
+      "detail": "master/vm1/vm2 filtered envs -> presensi-asisten/infra/staging.env (mode 600, no values echoed)"
+    },
+    {
+      "name": "deploy.sh sync master --dry-run (real SSH rsync -> presensi-asisten, secrets excluded)",
+      "status": "PASS",
+      "elapsedMs": 2021,
+      "detail": "SSH rsync dry-run PASS (337 candidate lines -> presensi-asisten, secrets excluded)"
+    },
+    {
+      "name": "deploy.sh sync vm1 --dry-run (real SSH rsync -> presensi-asisten, secrets excluded)",
+      "status": "PASS",
+      "elapsedMs": 3092,
+      "detail": "SSH rsync dry-run PASS (337 candidate lines -> presensi-asisten, secrets excluded)"
+    },
+    {
+      "name": "deploy.sh sync vm2 --dry-run (real SSH rsync -> presensi-asisten, secrets excluded)",
+      "status": "PASS",
+      "elapsedMs": 4033,
+      "detail": "SSH rsync dry-run PASS (337 candidate lines -> presensi-asisten, secrets excluded)"
+    },
+    {
+      "name": "monitor VM-down correlation: 1 alert + 1 recovery on VM down; separate MySQL/Backend alerts when VM reachable",
+      "status": "PASS",
+      "elapsedMs": 162,
+      "detail": "1 monitor/VM; full VM down -> strictly 1 ALERT + 1 RECOVERY for VM1/VM2/VM_MASTER; isolated MySQL & Backend outages -> separate alerts (10 total messages)"
+    }
+  ]
+}

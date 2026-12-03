@@ -1,0 +1,15 @@
+{
+  "name": "presensi-e2e-tests",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:static": "node run-static-checks.mjs",
+    "test:e2e": "node run-e2e.mjs",
+    "test:innodb": "node run-innodb-cluster-proof.mjs",
+    "test:stage2-infra": "node run-stage2-infra-proof.mjs",
+    "test:staging": "node run-stage3-staging.mjs",
+    "test:iclabs-static": "node run-iclabs-status-static.mjs",
+    "test:iclabs-acceptance": "node run-iclabs-status-acceptance.mjs"
+  }
+}

@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dashboard Admin · Presensi Lab</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --paper: #f6f1e4;
+      --sheet: #fffdf7;
+      --ink: #232920;
+      --muted: #555a4f;
+      --rule: #ded8c9;
+      --accent: #a33b28;
+      --wash: #f6e6dc;
+      --olive: #3b513c;
+      --green: #e8eee2;
+      --serif: "Playfair Display", Georgia, "Liberation Serif", serif;
+      --mono: "Roboto Mono", ui-monospace, monospace;
+      font-family: Inter, system-ui, sans-serif;
+      color: var(--ink);
+      background: var(--paper);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; min-width: 320px; font-size: 14px; }
+    h1, h2, h3, p { margin: 0; }
+    a { color: inherit; text-decoration: none; }
+    button, input, select { font: inherit; }
+    button, select { cursor: pointer; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    .icon { width: 19px; height: 19px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+
+    .shell { display: grid; grid-template-columns: 222px minmax(0, 1fr); min-height: 100dvh; }
+    .sidebar { display: flex; flex-direction: column; min-height: 100dvh; position: sticky; top: 0; align-self: start; background: var(--ink); color: var(--paper); padding: 34px 19px 23px; }
+    .brand { display: flex; gap: 12px; align-items: center; margin: 0 9px 48px; }
+    .brand-icon { display: grid; place-items: center; width: 42px; height: 42px; flex: none; background: var(--accent); border-radius: 4px; }
+    .brand-icon .icon { width: 23px; height: 23px; }
+    .brand strong { display: block; font: 700 23px/1.05 var(--serif); letter-spacing: -.45px; }
+    .brand small { display: block; margin-top: 5px; color: #d0cdbc; font-size: 11px; }
+    .nav { display: grid; gap: 5px; }
+    .nav a { display: flex; gap: 12px; align-items: center; min-height: 45px; padding: 0 13px; color: #d9d8cb; border-radius: 4px; white-space: nowrap; }
+    .nav a:hover { background: #313a30; color: #fffdf7; }
+    .nav a[aria-current="page"] { background: #3b4437; color: #fffdf7; font-weight: 650; box-shadow: inset 3px 0 #e48e70; }
+    .sidebar :focus-visible { outline-color: #f6b199; }
+    .account { display: flex; gap: 10px; align-items: center; margin-top: auto; padding: 20px 7px 0; border-top: 1px solid #4a5345; }
+    .account strong { display: block; font-size: 13px; }
+    .avatar { display: grid; place-items: center; width: 34px; height: 34px; flex: none; border-radius: 4px; background: var(--green); color: var(--olive); font: 700 11px/1 var(--mono); }
+    .account .avatar { background: #4a5544; color: #f6f1e4; }
+
+    .workspace { min-width: 0; }
+    .topbar { display: flex; min-height: 65px; align-items: center; justify-content: space-between; gap: 8px; padding: 0 clamp(24px, 3.2vw, 48px); background: #faf6eb; border-bottom: 1px solid var(--rule); }
+    .topbar strong { font-size: 13px; }
+    .demo-tag { color: var(--muted); font-size: 12px; display: inline-flex; white-space: nowrap; align-items: center; gap: 7px; }
+    .demo-tag::before { content: ""; width: 7px; height: 7px; border: 1px solid var(--accent); border-radius: 100%; }
+    main { max-width: 1500px; margin: auto; padding: 40px clamp(24px, 3.2vw, 48px) 35px; }
+    .page-heading { display: flex; justify-content: space-between; align-items: end; gap: 16px; margin-bottom: 27px; }
+    h1 { font: 700 clamp(34px, 4vw, 57px)/1.04 var(--serif); letter-spacing: -.045em; }
+    .page-context { display: flex; align-items: center; gap: 8px; margin-top: 12px; color: var(--muted); }
+    .page-context .icon { width: 16px; height: 16px; }
+    .button { display: inline-flex; justify-content: center; align-items: center; gap: 8px; min-height: 44px; padding: 0 13px; border: 1px solid var(--rule); border-radius: 4px; background: var(--sheet); color: var(--ink); font-weight: 650; white-space: nowrap; }
+    .button:hover { background: #f0e9db; }
+    .button.primary { color: #fffdf7; border-color: var(--accent); background: var(--accent); }
+    .button.primary:hover { background: #843021; }
+
+    .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 13px; margin-bottom: 25px; }
+    .stat { padding: 16px 18px 15px; min-width: 0; background: var(--sheet); border: 1px solid var(--rule); border-top: 3px solid #bdc8b6; border-radius: 4px; }
+    .stat.pending { border-top-color: var(--accent); }
+    .stat-name { display: flex; align-items: center; gap: 8px; min-height: 19px; font-size: 13px; font-weight: 650; }
+    .stat-name .icon { color: var(--olive); width: 17px; height: 17px; }
+    .stat.pending .stat-name .icon { color: var(--accent); }
+    .stat-value { display: block; margin-top: 5px; font: 700 39px/1 var(--serif); font-variant-numeric: lining-nums tabular-nums; }
+    .stat-note { display: block; margin-top: 7px; font-size: 11px; line-height: 1.35; color: var(--muted); }
+
+    .dashboard-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(244px, 30%); align-items: start; gap: 17px; }
+    .side-panels { display: grid; gap: 17px; }
+    .panel { min-width: 0; background: var(--sheet); border: 1px solid var(--rule); border-radius: 4px; }
+    .panel-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 5px 10px; padding: 13px 17px; }
+    h2 { font: 700 25px/1.1 var(--serif); letter-spacing: -.4px; }
+    .panel-link { display: inline-flex; align-items: center; gap: 6px; min-height: 42px; color: var(--accent); font-size: 12px; font-weight: 750; white-space: nowrap; }
+    .panel-link:hover { text-decoration: underline; }
+    .panel-link .icon { width: 15px; height: 15px; }
+    .panel-subtitle { color: var(--muted); margin-top: 6px; font-size: 12px; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; text-align: left; }
+    th { padding: 10px 12px; background: #f4efe3; color: #51564b; font-size: 10px; font-weight: 750; letter-spacing: .09em; text-transform: uppercase; white-space: nowrap; }
+    td { height: 63px; padding: 6px 12px; border-top: 1px solid #ebe5d8; font-size: 13px; }
+    :is(th, td):first-child { padding-left: 17px; }
+    :is(th, td):last-child { padding-right: 14px; }
+    tbody tr:hover { background: #faf5e9; }
+    .person { display: flex; align-items: center; gap: 9px; min-width: 0; }
+    .person .avatar[data-tone="1"] { background: #f2e5d8; color: #754b2e; }
+    .person .avatar[data-tone="2"] { background: #efe3df; color: #843e30; }
+    .person-name { display: block; font-weight: 680; }
+    .secondary { display: block; margin-top: 3px; color: var(--muted); font-size: 11px; }
+    .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+    .badge { display: inline-flex; align-items: center; width: max-content; max-width: 100%; gap: 6px; padding: 5px 7px; border-radius: 3px; background: var(--green); color: #405442; font-size: 11px; line-height: 1.2; font-weight: 700; }
+    .badge::before { content: ""; width: 6px; height: 6px; flex: none; border-radius: 50%; background: currentColor; }
+    .badge.pending { background: var(--wash); color: #8f3526; }
+    .badge.done { background: #eeeee5; color: #505747; }
+    .row-action { display: grid; place-items: center; width: 40px; height: 43px; margin-left: auto; padding: 0; color: var(--muted); border: 0; border-radius: 4px; background: transparent; }
+    .row-action:hover { background: #f0eadc; color: var(--ink); }
+    .panel-footer { padding: 13px 17px; color: var(--muted); font-size: 11px; border-top: 1px solid var(--rule); }
+
+    .lab-list { display: grid; gap: 13px; padding: 1px 17px 18px; }
+    .lab-line { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 6px; font-size: 12px; }
+    .track { height: 6px; overflow: hidden; background: #ebe7da; border-radius: 2px; }
+    .track span { display: block; height: 100%; background: #687c62; border-radius: 2px; }
+    .track .highlight { background: var(--accent); }
+    .queue { padding: 0 17px; }
+    .queue-item { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 8px; min-height: 52px; padding: 8px 0; text-align: left; color: var(--ink); background: none; border: 0; border-top: 1px solid var(--rule); }
+    .queue-item:hover { color: var(--accent); }
+    .queue-item strong { font-size: 12px; }
+    .right-link { margin-left: 17px; }
+
+    .filters { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 17px; border-bottom: 1px solid var(--rule); }
+    .filters label { display: grid; gap: 4px; font-size: 11px; font-weight: 700; }
+    .filters label:first-child { flex: 1 1 180px; }
+    .filters input, .filters select { min-height: 43px; padding: 0 9px; width: 100%; color: var(--ink); border: 1px solid #b7b3a5; background: #fffefa; border-radius: 3px; font-size: 13px; font-weight: 450; }
+    .empty { height: 87px; text-align: center; color: var(--muted); }
+
+    dialog { margin: 0 0 0 auto; max-width: 100%; width: min(100%, 438px); height: 100dvh; max-height: 100%; padding: 25px; background: var(--sheet); color: var(--ink); border: 0; border-left: 1px solid var(--rule); }
+    dialog::backdrop { background: #171e17a6; }
+    .drawer-head { display: flex; gap: 9px; justify-content: space-between; align-items: center; padding-bottom: 15px; border-bottom: 1px solid var(--rule); margin-bottom: 23px; }
+    .drawer-head h2 { font-size: 29px; }
+    .drawer-body .badge { margin-bottom: 12px; }
+    .drawer-body dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 10px 18px; margin: 0; }
+    .drawer-body dt { color: var(--muted); }
+    .drawer-body dd { margin: 0; overflow-wrap: anywhere; }
+    .drawer-body section { padding-top: 16px; margin-top: 17px; border-top: 1px solid var(--rule); }
+    .drawer-body h3 { font: 700 22px/1.15 var(--serif); margin-bottom: 8px; }
+    .drawer-body p { line-height: 1.55; }
+    details { margin-top: 14px; }
+    summary { color: var(--accent); cursor: pointer; min-height: 34px; }
+
+    @media (max-width: 1100px) {
+      .shell { grid-template-columns: 186px minmax(0, 1fr); }
+      .sidebar { padding-inline: 12px; }
+      .dashboard-grid { grid-template-columns: 1fr; }
+      .side-panels { grid-template-columns: 1fr 1fr; }
+    }
+    @media (max-width: 760px) {
+      .shell { display: block; }
+      .sidebar { position: static; min-height: auto; padding: 14px 12px 1px; }
+      .brand { margin: 0 5px 13px; }
+      .brand-icon { width: 35px; height: 35px; }
+      .brand small, .account { display: none; }
+      .nav { display: flex; flex-wrap: wrap; padding: 2px 2px 6px; }
+      .nav a { min-height: 42px; padding: 0 9px; font-size: 12px; gap: 5px; }
+      .nav a[aria-current="page"] { box-shadow: inset 0 -2px #e48e70; }
+      .nav .icon { height: 14px; width: 14px; }
+      .topbar { min-height: 45px; padding-inline: 16px; }
+      main { padding: 23px 16px; }
+      .page-heading { flex-wrap: wrap; align-items: start; gap: 11px; margin-bottom: 19px; }
+      .page-context { font-size: 12px; }
+      .page-heading .primary { display: none; }
+      .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 15px; }
+      .stat { padding: 12px 10px; }
+      .stat-value { font-size: 32px; }
+      .stat-name { font-size: 12px; }
+      .dashboard-grid, .side-panels { gap: 12px; }
+      .side-panels { grid-template-columns: minmax(0, 1fr); }
+      .panel-header { padding-inline: 12px; }
+      :is(th, td):first-child { padding-left: 11px; }
+      :is(th, td):last-child { padding-right: 4px; }
+      .optional-column { display: none; }
+      .person .avatar { display: none; }
+      td { padding-inline: 7px; }
+      .person-name { font-size: 12px; }
+    }
+  </style>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" class="sr-only" aria-hidden="true" focusable="false">
+    <symbol id="book" viewBox="0 0 24 24"><path d="M6 3h13v18H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm-2 14a2 2 0 0 1 2-2h13M9 7h6m-6 4h6"/></symbol>
+    <symbol id="grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
+    <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="users" viewBox="0 0 24 24"><circle cx="9" cy="7.5" r="3.3"/><path d="M2.5 20v-2.2A3.8 3.8 0 0 1 6.3 14h5.4a3.8 3.8 0 0 1 3.8 3.8V20m.9-15.6a3.1 3.1 0 0 1 0 6.2m2 3.5a3.6 3.6 0 0 1 3.1 3.6V20"/></symbol>
+    <symbol id="qr" viewBox="0 0 24 24"><path d="M3.5 3.5h6v6h-6zm11 0h6v6h-6zm-11 11h6v6h-6zm11 0h3v3h3v3h-6v-3m6-3v.2"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m8 12 2.8 2.8L16 9.6"/></symbol>
+    <symbol id="calendar" viewBox="0 0 24 24"><rect x="3.7" y="5.5" width="16.6" height="15" rx="2"/><path d="M3.7 10h16.6M8 3.5v4m8-4v4"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4.5 12h14m-5-5 5 5-5 5"/></symbol>
+    <symbol id="chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+  </svg>
+
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="#ringkasan">
+        <span class="brand-icon"><svg class="icon" aria-hidden="true"><use href="#book"/></svg></span>
+        <span><strong>Presensi Lab</strong><small>Asisten laboratorium</small></span>
+      </a>
+      <nav class="nav" aria-label="Navigasi admin">
+        <a href="#ringkasan"><svg class="icon" aria-hidden="true"><use href="#grid"/></svg>Ringkasan</a>
+        <a href="#presensi"><svg class="icon" aria-hidden="true"><use href="#clock"/></svg>Presensi</a>
+        <a href="#logbook"><svg class="icon" aria-hidden="true"><use href="#book"/></svg>Logbook</a>
+        <a href="#asisten"><svg class="icon" aria-hidden="true"><use href="#users"/></svg>Asisten</a>
+        <a href="#lab"><svg class="icon" aria-hidden="true"><use href="#qr"/></svg>Laboratorium &amp; QR</a>
+      </nav>
+      <div class="account"><span class="avatar" aria-hidden="true">AD</span><strong>Administrator</strong></div>
+    </aside>
+
+    <div class="workspace">
+      <header class="topbar"><strong>Panel admin</strong><span class="demo-tag">Data contoh</span></header>
+      <main id="content"></main>
+    </div>
+  </div>
+
+  <dialog id="drawer" aria-labelledby="detail-title">
+    <form class="drawer-head" method="dialog">
+      <h2 id="detail-title"></h2>
+      <button class="row-action" aria-label="Tutup detail" autofocus><svg class="icon" aria-hidden="true"><use href="#close"/></svg></button>
+    </form>
+    <div class="drawer-body" id="detail-body"></div>
+  </dialog>
+
+  <script>
+    const labs = [
+      { code: 'LAB-JAR', name: 'Lab Jaringan', room: 'Ruang A.02' },
+      { code: 'LAB-PRO', name: 'Lab Pemrograman', room: 'Ruang A.04' },
+      { code: 'LAB-BD', name: 'Lab Basis Data', room: 'Ruang B.01' },
+    ];
+    const people = [
+      'Dinda Pratiwi', 'Fikri Ramadhan', 'Nabila Putri', 'Arya Pratama', 'Salma Azzahra', 'Raka Saputra',
+      'Putri Ardianti', 'Rizky Maulana', 'Alya Firdaus', 'Bayu Santoso', 'Nadia Rahma', 'Farhan Akbar',
+    ].map((name, index) => ({ name, nim: String(24061001 + index), tone: index % 3 }));
+    const statuses = {
+      active: { label: 'Sedang di lab', tone: '', job: '' },
+      pending: { label: 'Menunggu logbook', tone: 'pending', job: 'Menunggu konfirmasi' },
+      done: { label: 'Selesai', tone: 'done', job: 'Terkonfirmasi' },
+    };
+    const entries = [
+      [0, 0, '10.45', 'active'], [1, 1, '10.30', 'pending', '12.20'], [2, 2, '10.05', 'done', '12.00'],
+      [3, 0, '09.42', 'active'], [4, 1, '09.20', 'pending', '11.50'], [5, 0, '09.00', 'done', '11.00'],
+      [6, 1, '08.58', 'active'], [7, 0, '08.40', 'done', '10.20'], [8, 2, '08.15', 'pending', '10.15'],
+      [9, 1, '08.07', 'active'], [10, 0, '08.02', 'done', '10.00'], [11, 2, '08.00', 'active'],
+    ].map(([p, lab, start, state, end], id) => ({ id, person: people[p], lab: labs[lab], start, state, end }));
+
+    const content = document.querySelector('#content');
+    const drawer = document.querySelector('#drawer');
+    const icon = name => `<svg class="icon" aria-hidden="true"><use href="#${name}"/></svg>`;
+    const badge = (label, tone = '') => `<span class="badge ${tone}">${label}</span>`;
+    const detailsButton = (type, id, name) => `<button class="row-action" type="button" data-detail="${type}" data-id="${id}" aria-label="Lihat detail ${name}">${icon('chevron')}</button>`;
+    const personCell = person => `<div class="person"><span class="avatar" data-tone="${person.tone}" aria-hidden="true">${person.name.split(' ').map(word => word[0]).join('')}</span><span><span class="person-name">${person.name}</span><span class="secondary mono">${person.nim}</span></span></div>`;
+    const date = `<span class="page-context">${icon('calendar')} Rabu, 2 Desember 2026 · WITA</span>`;
+
+    function heading(title, context = '', action = '') {
+      return `<div class="page-heading"><div><h1>${title}</h1>${context}</div>${action}</div>`;
+    }
+
+    function entriesTable(rows, logbooks = false) {
+      const format = entry => {
+        const status = statuses[entry.state];
+        return `<tr><td>${personCell(entry.person)}</td><td class="optional-column">${entry.lab.name}</td>
+          <td class="optional-column mono">${logbooks ? entry.end : entry.start}</td>
+          <td>${badge(logbooks ? status.job : status.label, status.tone)}</td>
+          <td>${detailsButton('entry', entry.id, entry.person.name)}</td></tr>`;
+      };
+      return `<div class="table-wrap"><table><caption class="sr-only">${logbooks ? 'Daftar logbook' : 'Daftar presensi'}</caption>
+        <thead><tr><th scope="col">Asisten</th><th scope="col" class="optional-column">Laboratorium</th>
+          <th scope="col" class="optional-column">${logbooks ? 'Pulang' : 'Masuk'}</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Detail</span></th></tr></thead>
+        <tbody>${rows.length ? rows.map(format).join('') : '<tr><td class="empty" colspan="5">Tidak ada hasil yang cocok.</td></tr>'}</tbody></table></div>`;
+    }
+
+    function renderSummary() {
+      const total = state => entries.filter(entry => entry.state === state).length;
+      const stats = [
+        ['clock', 'Sesi hari ini', entries.length, `Di ${labs.length} laboratorium`, ''],
+        ['users', 'Sedang di lab', total('active'), 'Sudah scan masuk', ''],
+        ['book', 'Menunggu logbook', total('pending'), 'Sudah scan pulang', 'pending'],
+        ['check', 'Selesai', total('done'), 'Logbook dikonfirmasi', ''],
+      ];
+      const counts = labs.map(lab => ({ ...lab, count: entries.filter(entry => entry.lab === lab).length }));
+      const max = Math.max(...counts.map(item => item.count));
+      const queue = entries.filter(entry => entry.state === 'pending');
+      return heading('Ringkasan presensi', date, `<a class="button primary" href="#presensi">Lihat riwayat ${icon('arrow')}</a>`) + `
+        <section class="stats" aria-label="Ringkasan sesi hari ini">
+          ${stats.map(([glyph, name, number, note, tone]) => `<div class="stat ${tone}"><span class="stat-name">${icon(glyph)}${name}</span><strong class="stat-value">${number}</strong><span class="stat-note">${note}</span></div>`).join('')}
+        </section>
+        <div class="dashboard-grid">
+          <section class="panel" aria-labelledby="recent-title">
+            <div class="panel-header"><h2 id="recent-title">Presensi terbaru</h2><a class="panel-link" href="#presensi">Lihat semua ${icon('arrow')}</a></div>
+            ${entriesTable(entries.slice(0, 6))}
+            <p class="panel-footer">6 dari ${entries.length} sesi · Diurutkan berdasarkan waktu masuk</p>
+          </section>
+          <aside class="side-panels">
+            <section class="panel" aria-labelledby="lab-title">
+              <div class="panel-header"><div><h2 id="lab-title">Aktivitas per lab</h2><p class="panel-subtitle">Jumlah sesi hari ini</p></div></div>
+              <div class="lab-list">${counts.map(lab => `<div><div class="lab-line"><span>${lab.name}</span><strong class="mono">${lab.count}</strong></div><div class="track" aria-hidden="true"><span class="${lab.count === max ? 'highlight' : ''}" style="width:${100 * lab.count / max}%"></span></div></div>`).join('')}</div>
+            </section>
+            <section class="panel" aria-labelledby="queue-title">
+              <div class="panel-header"><div><h2 id="queue-title">Logbook tertunda</h2><p class="panel-subtitle">${queue.length} menunggu konfirmasi</p></div></div>
+              <div class="queue">${queue.slice(0, 2).map(entry => `<button class="queue-item" type="button" data-detail="entry" data-id="${entry.id}"><span><strong>${entry.person.name}</strong><span class="secondary">${entry.lab.name} · Pulang ${entry.end}</span></span>${icon('chevron')}</button>`).join('')}</div>
+              <a class="panel-link right-link" href="#logbook?status=pending">Lihat antrean ${icon('arrow')}</a>
+            </section>
+          </aside>
+        </div>`;
+    }
+
+    function renderEntries(logbooks, initialStatus) {
+      content.innerHTML = heading(logbooks ? 'Logbook' : 'Riwayat presensi', date) + `<section class="panel" aria-label="Daftar ${logbooks ? 'logbook' : 'presensi'}">
+        <form class="filters" id="filters"><label>Asisten<input type="search" name="search" placeholder="Cari nama atau NIM"></label>
+          <label>Laboratorium<select name="lab"><option value="">Semua lab</option>${labs.map(lab => `<option value="${lab.code}">${lab.name}</option>`).join('')}</select></label>
+          <label>Status<select name="status"><option value="">Semua status</option>${Object.entries(statuses).filter(([key]) => !logbooks || key !== 'active').map(([key, item]) => `<option value="${key}">${logbooks ? item.job : item.label}</option>`).join('')}</select></label>
+        </form><div id="filtered-entries"></div><p class="panel-footer" id="result-count" role="status"></p></section>`;
+      const filters = document.querySelector('#filters');
+      filters.elements.status.value = initialStatus && Object.hasOwn(statuses, initialStatus) ? initialStatus : '';
+      function updateRows() {
+        const query = filters.elements.search.value.trim().toLowerCase();
+        const lab = filters.elements.lab.value;
+        const status = filters.elements.status.value;
+        const rows = entries.filter(entry => (!logbooks || entry.state !== 'active')
+          && (!lab || entry.lab.code === lab) && (!status || entry.state === status)
+          && `${entry.person.name} ${entry.person.nim}`.toLowerCase().includes(query));
+        document.querySelector('#filtered-entries').innerHTML = entriesTable(rows, logbooks);
+        document.querySelector('#result-count').textContent = `${rows.length} ${logbooks ? 'logbook' : 'sesi ditampilkan'}`;
+      }
+      filters.addEventListener('input', updateRows);
+      filters.addEventListener('submit', event => event.preventDefault());
+      updateRows();
+    }
+
+    function renderDirectory(kind) {
+      const isPeople = kind === 'asisten';
+      const title = isPeople ? 'Asisten' : 'Laboratorium & QR';
+      const headers = isPeople ? ['Asisten', 'Status akun'] : ['Laboratorium', 'Kode lab', 'Status QR'];
+      const rows = isPeople
+        ? people.map((person, id) => `<tr><td>${personCell(person)}</td><td>${badge('Aktif')}</td><td>${detailsButton('person', id, person.name)}</td></tr>`)
+        : labs.map((lab, id) => `<tr><td><strong>${lab.name}</strong><span class="secondary">${lab.room}</span></td><td class="mono">${lab.code}</td><td>${badge('Aktif')}</td><td>${detailsButton('lab', id, lab.name)}</td></tr>`);
+      return heading(title, `<p class="page-context">${isPeople ? people.length + ' akun asisten' : labs.length + ' laboratorium'}</p>`) + `
+        <section class="panel"><div class="table-wrap"><table><caption class="sr-only">${title}</caption><thead><tr>
+          ${headers.map(header => `<th scope="col">${header}</th>`).join('')}<th scope="col"><span class="sr-only">Detail</span></th>
+        </tr></thead><tbody>${rows.join('')}</tbody></table></div></section>`;
+    }
+
+    function showDetail(kind, id) {
+      const title = document.querySelector('#detail-title');
+      const body = document.querySelector('#detail-body');
+      if (kind === 'entry') {
+        const entry = entries[id];
+        const status = statuses[entry.state];
+        title.textContent = entry.person.name;
+        const note = entry.state === 'active'
+          ? '<p>Sesi masih berlangsung.</p>'
+          : entry.state === 'pending'
+            ? '<p>Asisten sudah scan pulang dan masih perlu mengonfirmasi logbook.</p>'
+            : `<p>Mendampingi praktikum di ${entry.lab.name}, membantu menyiapkan perangkat, dan mencatat kendala saat sesi.</p>
+              <details><summary>Lihat transkrip mentah</summary><p>Hari ini saya bantu praktikum, menyiapkan perangkat, lalu mencatat kendala yang muncul selama sesi.</p></details>`;
+        body.innerHTML = `${badge(status.label, status.tone)}<dl><dt>NIM</dt><dd class="mono">${entry.person.nim}</dd><dt>Laboratorium</dt><dd>${entry.lab.name}</dd><dt>Masuk</dt><dd class="mono">${entry.start} WITA</dd><dt>Pulang</dt><dd class="mono">${entry.end ? entry.end + ' WITA' : '—'}</dd></dl><section><h3>Logbook</h3>${note}</section>`;
+      } else if (kind === 'person') {
+        const person = people[id];
+        title.textContent = person.name;
+        body.innerHTML = `${badge('Akun aktif')}<dl><dt>NIM</dt><dd class="mono">${person.nim}</dd><dt>Peran</dt><dd>Asisten laboratorium</dd></dl>`;
+      } else {
+        const lab = labs[id];
+        title.textContent = lab.name;
+        body.innerHTML = `${badge('QR aktif')}<dl><dt>Kode lab</dt><dd class="mono">${lab.code}</dd><dt>Lokasi</dt><dd>${lab.room}</dd></dl><section><h3>Kode QR laboratorium</h3><p>Pindai kode lab dari Flutter untuk mencatat jam masuk dan pulang. Panel ini memakai data contoh.</p></section>`;
+      }
+      drawer.showModal();
+    }
+
+    function render() {
+      const [page, query = ''] = location.hash.slice(1).split('?');
+      const views = ['ringkasan', 'presensi', 'logbook', 'asisten', 'lab'];
+      const view = views.includes(page) ? page : 'ringkasan';
+      document.querySelectorAll('.nav a').forEach(link => {
+        if (link.hash === `#${view}`) link.setAttribute('aria-current', 'page');
+        else link.removeAttribute('aria-current');
+      });
+      if (view === 'ringkasan') content.innerHTML = renderSummary();
+      else if (view === 'presensi' || view === 'logbook') renderEntries(view === 'logbook', new URLSearchParams(query).get('status'));
+      else content.innerHTML = renderDirectory(view);
+    }
+
+    content.addEventListener('click', event => {
+      const button = event.target.closest('button[data-detail]');
+      if (button) showDetail(button.dataset.detail, Number(button.dataset.id));
+    });
+    window.addEventListener('hashchange', render);
+    render();
+  </script>
+</body>
+</html>

@@ -1,0 +1,167 @@
+{
+  "startedAt": "2026-12-02T18:01:54.398Z",
+  "finishedAt": "2026-12-02T18:13:32.968Z",
+  "metrics": {
+    "phase51": {
+      "publicHttpsStatusCode": 200,
+      "publicStatusOk": true,
+      "componentCount": 26,
+      "statuses": {
+        "vm-master": "UP",
+        "vm1": "UP",
+        "vm2": "UP",
+        "vm-router-a": "UNMONITORED",
+        "vm-router-b": "UNMONITORED",
+        "public-ingress": "UP",
+        "caddy-master": "UP",
+        "caddy-vm2": "UP",
+        "tunnel-master": "UP",
+        "tunnel-vm2": "UP",
+        "api-1": "UP",
+        "api-2": "UP",
+        "worker-1": "UP",
+        "worker-2": "UP",
+        "router-a": "UP",
+        "router-b": "UP",
+        "mysql-node1": "UP",
+        "mysql-node2": "UP",
+        "mysql-node3": "UP",
+        "mysql-router-1": "UP",
+        "mysql-router-2": "UP",
+        "minio-1": "UP",
+        "minio-2": "UP",
+        "monitor-master": "UP",
+        "monitor-vm1": "UP",
+        "monitor-vm2": "UP"
+      }
+    },
+    "phase52a": {
+      "degradedMs": 24912,
+      "downMs": 53990,
+      "recoveryMs": 26854,
+      "incidentId": "INC-20261203-F92E50",
+      "alertSample": "🔴 GANGGUAN — Worker STT #2 (VM2)\nTarget: Worker STT #2 (VM2)\nWaktu: 2026-12-03 02:03:06 WITA\nDampak: Worker STT & replikasi audio pada VM2 tidak merespons /health/live; antrean diproses oleh Worker #1.\nID Insiden: INC-20261203-F92E50\nStatus: https://staging.farming403.my.id/#arsitektur",
+      "recoverySample": "🟢 PULIH — Worker STT #2 (VM2)\nTarget: Worker STT #2 (VM2)\nWaktu Pulih: 2026-12-03 02:03:36 WITA\nDurasi Gangguan: 0 detik\nDampak: Worker STT & replikasi audio pada VM2 tidak merespons /health/live; antrean diproses oleh Worker #1.\nID Insiden: INC-20261203-F92E50\nStatus: https://staging.farming403.my.id/#arsitektur"
+    },
+    "phase52b": {
+      "bothDownMs": 53722
+    },
+    "phase52c": {
+      "persistedIncidentId": "INC-20261203-8B39CA",
+      "duplicateAlertsAfterRestart": 0,
+      "recoveryMatchedIncidentId": "INC-20261203-8B39CA"
+    },
+    "phase53b": {
+      "a1": "DEGRADED",
+      "a2": "DEGRADED"
+    },
+    "phase53c": {
+      "publicIngressStatus": "UP",
+      "vm1MonitorsPublicIngress": true
+    },
+    "phase54": {
+      "status": "BLOCKED",
+      "worker1RouterBMode": "disabled",
+      "worker2RouterBMode": "disabled"
+    },
+    "phase55": {
+      "rollbackImageMaster": "sha256:44a302d1803b",
+      "rollbackImageVm2": "sha256:e92fd852c63c",
+      "publicCloudflare": {
+        "/": 200,
+        "/login": 200,
+        "/status/v1": 200,
+        "/api/v1/health": 200
+      },
+      "internalMaster": {
+        "/": 200,
+        "/login": 200,
+        "/status/v1": 200,
+        "/api/v1/health": 200
+      },
+      "internalVm2": {
+        "/": 200,
+        "/login": 200,
+        "/status/v1": 200,
+        "/api/v1/health": 200
+      }
+    },
+    "phase53a": {
+      "publicLive": true,
+      "vm2FailoverMs": 817,
+      "masterFailoverMs": 2040
+    }
+  },
+  "tests": [
+    {
+      "id": "5.1_live_schema",
+      "name": "Section 5.1 — Live GET /status/v1 strict allowlist (26 IDs, no-store) & endpoints",
+      "status": "PASS",
+      "elapsedMs": 11245,
+      "detail": "26-ID /status/v1 strict schema + Cache-Control: no-store PASS on VM_MASTER & VM2 (public HTTPS HTTP=200); worker /health/live 200 on VM1 & VM2; account.md absent on all 3 VMs"
+    },
+    {
+      "id": "5.2a_down_sla_and_telegram",
+      "name": "Section 5.2a — Stop worker-2 -> DOWN <=75s -> recover + dry-run Telegram pair (same Incident ID)",
+      "status": "PASS",
+      "elapsedMs": 91401,
+      "detail": "worker-2 DEGRADED=24912ms DOWN=53990ms (<=75s SLA) recovery=26854ms; 1 ALERT + 1 RECOVERY matching Incident ID=INC-20261203-F92E50 (WITA + impact + duration + #arsitektur)"
+    },
+    {
+      "id": "5.2b_multi_service_vm2",
+      "name": "Section 5.2b — Multi-service failure in 1 VM (worker-2 + minio-2 on VM2)",
+      "status": "PASS",
+      "elapsedMs": 88434,
+      "detail": "Multi-service outage on VM2 (worker-2 + minio-2) both reported DOWN in 53722ms while VM2 remained reachable, then both recovered to UP"
+    },
+    {
+      "id": "5.2c_monitor_restart_persistence",
+      "name": "Section 5.2c — Monitor restart mid-incident (persisted state -> zero duplicate alert + same Incident ID on recovery)",
+      "status": "PASS",
+      "elapsedMs": 111050,
+      "detail": "monitor-master restarted mid-incident -> 0 duplicate alerts over 35s; recovery carried persisted Incident ID=INC-20261203-8B39CA"
+    },
+    {
+      "id": "5.2d_single_monitor_failover",
+      "name": "Section 5.2d — Single monitor loss (stop monitor-master -> Caddy /status/v1 fails over to monitor-vm1)",
+      "status": "PASS",
+      "elapsedMs": 29447,
+      "detail": "Stopped monitor-master -> BOTH VM_MASTER & VM2 Caddies kept serving HTTP 200 valid /status/v1 via monitor-vm1 (reporting monitor-master DEGRADED/DOWN), then recovered to UP"
+    },
+    {
+      "id": "5.3a_single_ingress_failover",
+      "name": "Section 5.3a — Single ingress failure (VM2 ingress down, then VM_MASTER ingress down -> public Cloudflare & surviving Caddy stay 200)",
+      "status": "PASS",
+      "elapsedMs": 56481,
+      "detail": "Single ingress failover PASS via Cloudflare & surviving Caddy: VM2 ingress down -> VM_MASTER served 200 (817ms); VM_MASTER ingress down -> VM2 served 200 (2040ms); note: stopping caddy alone while cloudflared stays connected returns 502 until cloudflared drains"
+    },
+    {
+      "id": "5.3b_dual_api_outage",
+      "name": "Section 5.3b — Both backend APIs (api-1 + api-2) stopped -> homepage & /status/v1 remain 200",
+      "status": "PASS",
+      "elapsedMs": 45859,
+      "detail": "With BOTH api-1 & api-2 stopped, / (200) and /status/v1 (200, strict 26-ID schema) remained served via Caddy+Monitor and reported api-1/api-2 outage, then recovered to UP"
+    },
+    {
+      "id": "5.3c_dual_ingress_telegram_path",
+      "name": "Section 5.3c — Dual-ingress outage path validated via public-ingress monitor check & simulation",
+      "status": "PASS",
+      "elapsedMs": 2024,
+      "detail": "monitor-vm1 owns public-ingress probe (current status=UP); dual-ingress Telegram alert path verified via unit tests & dry-run monitor without disrupting live public ingress"
+    },
+    {
+      "id": "5.4_router_a_to_b_failover",
+      "name": "Section 5.4 — 9Router A -> B failover with M4A fixture & recovery to A",
+      "status": "FAIL",
+      "elapsedMs": 3703,
+      "detail": "BLOCKED (9Router B disabled on staging): worker-1 routerB=disabled, worker-2 routerB=disabled. See worker M4A validation blocker report; local mock failover proved in Stage 2 & apps/worker unit tests."
+    },
+    {
+      "id": "5.5_rolling_ingress_release",
+      "name": "Section 5.5 — Rollback image check & live verification of /, /login, /status/v1, /api/v1/health via Cloudflare",
+      "status": "PASS",
+      "elapsedMs": 5391,
+      "detail": "Rollback image presensi-caddy:rollback verified on VM_MASTER & VM2; /, /login, /status/v1, /api/v1/health all HTTP 200 via Cloudflare (https://staging.farming403.my.id) and both internal Caddies"
+    }
+  ]
+}

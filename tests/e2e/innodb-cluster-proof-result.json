@@ -1,0 +1,55 @@
+{
+  "startedAt": "2026-12-02T14:21:15.949Z",
+  "finishedAt": "2026-12-02T14:22:26.959Z",
+  "metrics": {
+    "initialPrimary": "mysql-node1",
+    "nodes": [
+      "mysql-node1:3307/MYSQL",
+      "mysql-node2:3307/MYSQL",
+      "mysql-node3:3307/MYSQL"
+    ],
+    "primaryPromotion": {
+      "oldPrimary": "mysql-node1",
+      "newPrimary": "mysql-node2",
+      "failoverMs": 6365
+    },
+    "rejoin": {
+      "autoRejoined": true,
+      "rejoinMs": 5701,
+      "primaryAfterRejoin": "mysql-node2",
+      "onlineCount": 3
+    }
+  },
+  "results": [
+    {
+      "name": "1. Negative test: bootstrap fails non-zero when only 2/3 nodes are ONLINE",
+      "status": "PASS",
+      "elapsedMs": 13508,
+      "detail": "Exited with code=1 as expected (3-node check rejected 2/3 online)"
+    },
+    {
+      "name": "2. Positive test: 3/3 nodes ONLINE, communicationStack=MYSQL, SQL port=3307, 1 PRIMARY + 2 SECONDARY",
+      "status": "PASS",
+      "elapsedMs": 40713,
+      "detail": "3/3 ONLINE (mysql-node1:3307/MYSQL, mysql-node2:3307/MYSQL, mysql-node3:3307/MYSQL), primary=mysql-node1, 0 demo accounts, idempotent re-run PASS"
+    },
+    {
+      "name": "3. MySQL Router (RW :6446 / RO :6447) + least-privilege app user + idempotent bootstrap-admin",
+      "status": "PASS",
+      "elapsedMs": 4406,
+      "detail": "MySQL Router RW/RO verified with presensi_app; bootstrap-admin CREATED -> UNCHANGED (idempotent, no password logged)"
+    },
+    {
+      "name": "4. Primary stop -> automatic promotion -> write new data via MySQL Router on new PRIMARY",
+      "status": "PASS",
+      "elapsedMs": 6633,
+      "detail": "Old primary mysql-node1 stopped -> promoted mysql-node2 in 6365ms -> wrote CLUSTER-FAILOVER through MySQL Router"
+    },
+    {
+      "name": "5. Restart old PRIMARY -> rejoins as SECONDARY, catches up new write, strictly 1 PRIMARY",
+      "status": "PASS",
+      "elapsedMs": 5701,
+      "detail": "mysql-node1 rejoined as SECONDARY (auto-rejoin) in 5701ms; caught up CLUSTER-FAILOVER; 3/3 ONLINE, strictly 1 PRIMARY (mysql-node2)"
+    }
+  ]
+}

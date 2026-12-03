@@ -1,0 +1,285 @@
+# ==============================================================================
+# VM2 (100.110.1.65) — API #2, MySQL Member 2 + Router #2, MinIO #2, Worker #2, Ingress #2
+# ==============================================================================
+# Conflict-free private ports (avoids existing backend on :3000 and Garage on :9000):
+#   - API #2         : ${VM2_TAILSCALE_IP}:3100 -> container :3000
+#   - MySQL node 2   : ${VM2_TAILSCALE_IP}:3307 (MYSQL communication stack, X: 33062)
+#   - MySQL Router 2 : bridge :6446 (RW), :6447 (RO) + 127.0.0.1:6446
+#   - MinIO #2 (sec) : ${VM2_TAILSCALE_IP}:9100 (S3), 127.0.0.1:9101 (Console)
+#                      (API/Worker use restricted bucket-scoped MINIO_ACCESS_KEY)
+#   - Worker #2      : 127.0.0.1:3200 -> container :3100 (PRIMARY_ROUTER=A, ROUTER_B_MODE=disabled in staging)
+#   - Caddy #2       : 127.0.0.1:18080 -> container :8080 (internal caddy:8080 for cloudflared #2)
+#   - Monitor VM2    : ${VM2_TAILSCALE_IP}:3210 & 127.0.0.1:3210 -> :3200 (local probes ONLY, NO Telegram)
+# ==============================================================================
+name: presensi-vm2
+
+services:
+  mysql-node2:
+    image: mysql:8.0
+    container_name: presensi-mysql-node2
+    restart: unless-stopped
+    network_mode: host
+    command:
+      - --bind-address=${VM2_TAILSCALE_IP:-100.110.1.65},127.0.0.1
+      - --report-host=${VM2_TAILSCALE_IP:-100.110.1.65}
+      - --port=${MYSQL_HOST_PORT:-3307}
+      - --report-port=${MYSQL_HOST_PORT:-3307}
+      - --mysqlx-port=${MYSQL_X_PORT:-33062}
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD is required}
+      MYSQL_ROOT_HOST: "%"
+    volumes:
+      - ../mysql/my-vm2.cnf:/etc/mysql/conf.d/cluster.cnf:ro
+      - mysql_vm2_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -P ${MYSQL_HOST_PORT:-3307} -u root -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 6
+
+  mysql-router-2:
+    image: mysql/mysql-router:8.0
+    container_name: presensi-mysql-router-2
+    restart: unless-stopped
+    environment:
+      MYSQL_HOST: ${VM2_TAILSCALE_IP:-100.110.1.65}
+      MYSQL_PORT: ${MYSQL_HOST_PORT:-3307}
+      MYSQL_USER: ${MYSQL_CLUSTER_ADMIN_USER:-icadmin}
+      MYSQL_PASSWORD: ${MYSQL_CLUSTER_ADMIN_PASSWORD:?MYSQL_CLUSTER_ADMIN_PASSWORD is required}
+      MYSQL_INNODB_CLUSTER_MEMBERS: 3
+      MYSQL_CREATE_ROUTER_USER: 0
+    ports:
+      - "127.0.0.1:${MYSQL_ROUTER_RW_PORT:-6446}:6446"
+      - "127.0.0.1:${MYSQL_ROUTER_RO_PORT:-6447}:6447"
+    depends_on:
+      mysql-node2:
+        condition: service_healthy
+    networks:
+      - app_net
+
+  minio-2:
+    image: pgsty/minio:latest
+    container_name: presensi-minio-2
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?MINIO_ROOT_USER is required}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required}
+      MINIO_REGION_NAME: ${MINIO_REGION:-us-east-1}
+    ports:
+      - "${VM2_TAILSCALE_IP:-100.110.1.65}:${MINIO_API_HOST_PORT:-9100}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_HOST_PORT:-9101}:9001"
+    volumes:
+      - minio_vm2_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - app_net
+
+  minio-init-2:
+    image: pgsty/mc:latest
+    container_name: presensi-minio-init-2
+    restart: "no"
+    depends_on:
+      minio-2:
+        condition: service_healthy
+    environment:
+      MINIO_ENDPOINTS: http://minio-2:9000
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?MINIO_ROOT_USER is required}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?MINIO_ACCESS_KEY is required}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?MINIO_SECRET_KEY is required}
+      MINIO_BUCKET: ${MINIO_BUCKET:-presensi-audio}
+    volumes:
+      - ../minio/init-bucket-policy.sh:/init-bucket-policy.sh:ro
+    entrypoint: ["/bin/sh", "/init-bucket-policy.sh"]
+    networks:
+      - app_net
+
+  api-2:
+    build:
+      context: ../..
+      dockerfile: apps/api/Dockerfile
+    container_name: presensi-api-2
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      INSTANCE_ID: api-2
+      CORS_ORIGIN: ${CORS_ORIGIN:-https://staging.farming403.my.id}
+      DB_HOST: mysql-router-2
+      DB_PORT: 6446
+      DB_USER: ${MYSQL_APP_USER:-presensi_app}
+      DB_PASSWORD: ${MYSQL_APP_PASSWORD:?MYSQL_APP_PASSWORD is required}
+      DB_NAME: ${MYSQL_DATABASE:-presensi_asisten}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?JWT_ACCESS_SECRET is required}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?JWT_REFRESH_SECRET is required}
+      JWT_ACCESS_TTL_SEC: ${JWT_ACCESS_TTL_SEC:-900}
+      JWT_REFRESH_TTL_SEC: ${JWT_REFRESH_TTL_SEC:-604800}
+      MINIO_PRIMARY_NODE: minio-1
+      MINIO_PRIMARY_ENDPOINT: http://${VM1_TAILSCALE_IP:-100.125.42.2}:${MINIO_API_HOST_PORT:-9100}
+      MINIO_SECONDARY_NODE: minio-2
+      MINIO_SECONDARY_ENDPOINT: http://minio-2:9000
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?MINIO_ACCESS_KEY is required}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?MINIO_SECRET_KEY is required}
+      MINIO_BUCKET: ${MINIO_BUCKET:-presensi-audio}
+      MINIO_REGION: ${MINIO_REGION:-us-east-1}
+    ports:
+      - "${VM2_TAILSCALE_IP:-100.110.1.65}:${API_HOST_PORT:-3100}:3000"
+    depends_on:
+      mysql-router-2:
+        condition: service_started
+      minio-init-2:
+        condition: service_completed_successfully
+    networks:
+      - app_net
+
+  worker-2:
+    build:
+      context: ../../apps/worker
+      dockerfile: Dockerfile
+    container_name: presensi-worker-2
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      WORKER_ID: worker-2
+      PRIMARY_ROUTER: A
+      WORKER_HEALTH_PORT: 3100
+      HTTP_USER_AGENT: ${HTTP_USER_AGENT:-PresensiAsistenWorker/1.0 (+https://staging.farming403.my.id)}
+      MYSQL_HOST: mysql-router-2
+      MYSQL_PORT: 6446
+      MYSQL_USER: ${MYSQL_APP_USER:-presensi_app}
+      MYSQL_PASSWORD: ${MYSQL_APP_PASSWORD:?MYSQL_APP_PASSWORD is required}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-presensi_asisten}
+      MINIO_PRIMARY_NODE_ID: minio-1
+      MINIO_PRIMARY_ENDPOINT: http://${VM1_TAILSCALE_IP:-100.125.42.2}:${MINIO_API_HOST_PORT:-9100}
+      MINIO_SECONDARY_NODE_ID: minio-2
+      MINIO_SECONDARY_ENDPOINT: http://minio-2:9000
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?MINIO_ACCESS_KEY is required}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?MINIO_SECRET_KEY is required}
+      MINIO_BUCKET: ${MINIO_BUCKET:-presensi-audio}
+      MINIO_REGION: ${MINIO_REGION:-us-east-1}
+      NINEROUTER_A_BASE_URL: ${NINEROUTER_A_BASE_URL:?NINEROUTER_A_BASE_URL is required}
+      NINEROUTER_A_API_KEY: ${NINEROUTER_A_API_KEY:?NINEROUTER_A_API_KEY is required}
+      NINEROUTER_A_STT_MODEL: ${NINEROUTER_A_STT_MODEL:-gemini/gemini-2.5-flash}
+      NINEROUTER_A_FORMAT_MODEL: ${NINEROUTER_A_FORMAT_MODEL:-gemini/gemini-2.5-flash}
+      ROUTER_A_MODE: ${ROUTER_A_MODE:-live}
+      NINEROUTER_B_BASE_URL: ${NINEROUTER_B_BASE_URL:-}
+      NINEROUTER_B_API_KEY: ${NINEROUTER_B_API_KEY:-}
+      NINEROUTER_B_STT_MODEL: ${NINEROUTER_B_STT_MODEL:-}
+      NINEROUTER_B_FORMAT_MODEL: ${NINEROUTER_B_FORMAT_MODEL:-}
+      ROUTER_B_MODE: ${ROUTER_B_MODE:-disabled}
+      WORKER_POLL_INTERVAL_MS: ${WORKER_POLL_INTERVAL_MS:-2000}
+      LEASE_DURATION_SECONDS: ${WORKER_LEASE_SECONDS:-60}
+      STT_TIMEOUT_MS: ${STT_TIMEOUT_MS:-60000}
+      FORMAT_TIMEOUT_MS: ${FORMAT_TIMEOUT_MS:-45000}
+    ports:
+      - "127.0.0.1:${WORKER_HEALTH_HOST_PORT:-3200}:3100"
+    depends_on:
+      mysql-router-2:
+        condition: service_started
+      minio-init-2:
+        condition: service_completed_successfully
+    networks:
+      - app_net
+
+  caddy:
+    build:
+      context: ../..
+      dockerfile: infra/caddy/Dockerfile
+      args:
+        VITE_USE_MOCK: "false"
+        VITE_API_BASE_URL: ""
+    container_name: presensi-caddy-vm2
+    restart: unless-stopped
+    environment:
+      CADDY_HTTP_PORT: 8080
+      API_UPSTREAM_1: ${VM1_TAILSCALE_IP:-100.125.42.2}:${API_HOST_PORT:-3100}
+      API_UPSTREAM_2: api-2:3000
+      MONITOR_UPSTREAM_1: ${VM_MASTER_TAILSCALE_IP:-100.118.113.122}:${MONITOR_HEALTH_HOST_PORT:-3210}
+      MONITOR_UPSTREAM_2: ${VM1_TAILSCALE_IP:-100.125.42.2}:${MONITOR_HEALTH_HOST_PORT:-3210}
+    ports:
+      - "127.0.0.1:${VM2_CADDY_HOST_PORT:-18080}:8080"
+    volumes:
+      - ../caddy/Caddyfile.vm2:/etc/caddy/Caddyfile:ro
+      - caddy_vm2_data:/data
+      - caddy_vm2_config:/config
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/caddy-health || exit 1"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+    networks:
+      - app_net
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: presensi-cloudflared-vm2
+    restart: unless-stopped
+    # Internal-only metrics/readiness server on app_net (:2000/ready) — NEVER published on host
+    command: tunnel --no-autoupdate --metrics 0.0.0.0:2000 run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?CLOUDFLARE_TUNNEL_TOKEN is required}
+    depends_on:
+      caddy:
+        condition: service_healthy
+    networks:
+      - app_net
+
+  monitor-vm2:
+    build:
+      context: ../monitor
+      dockerfile: Dockerfile
+    container_name: presensi-monitor-vm2
+    restart: unless-stopped
+    environment:
+      MONITOR_NODE_ID: monitor-vm2
+      MONITOR_SOURCE_NAME: VM2
+      MONITOR_LOCAL_HOST_ID: vm2
+      MONITOR_PUBLIC_STATUS_ENABLED: "false"
+      MONITOR_TELEGRAM_ENABLED: "false"
+      MONITOR_STATE_FILE: /data/monitor-state.json
+      MONITOR_INTERNAL_TOKEN: ${MONITOR_INTERNAL_TOKEN:?MONITOR_INTERNAL_TOKEN is required}
+      MONITOR_PORT: 3200
+      MONITOR_INTERVAL_SEC: ${MONITOR_INTERVAL_SEC:-15}
+      MONITOR_FAILURE_THRESHOLD: ${MONITOR_FAILURE_THRESHOLD:-3}
+      MONITOR_TIMEOUT_MS: ${MONITOR_TIMEOUT_MS:-5000}
+      HTTP_USER_AGENT: ${HTTP_USER_AGENT:-PresensiAsistenWorker/1.0 (+https://staging.farming403.my.id)}
+      NINEROUTER_A_BASE_URL: ${NINEROUTER_A_BASE_URL:-}
+      NINEROUTER_A_API_KEY: ${NINEROUTER_A_API_KEY:-}
+      ROUTER_A_PROBE_PATH: ${ROUTER_A_PROBE_PATH:-/models/stt}
+      NINEROUTER_B_BASE_URL: ${NINEROUTER_B_BASE_URL:-}
+      NINEROUTER_B_API_KEY: ${NINEROUTER_B_API_KEY:-}
+      ROUTER_B_PROBE_PATH: ${ROUTER_B_PROBE_PATH:-/models/stt}
+      MONITOR_LOCAL_PROBES_JSON: >-
+        [
+          {"id":"caddy-vm2","kind":"http","url":"http://caddy:8080/caddy-health"},
+          {"id":"tunnel-vm2","kind":"http","url":"http://cloudflared:2000/ready"},
+          {"id":"api-2","kind":"http","url":"http://api-2:3000/api/v1/health"},
+          {"id":"worker-2","kind":"http","url":"http://worker-2:3100/health/live"},
+          {"id":"mysql-node2","kind":"tcp","host":"${VM2_TAILSCALE_IP:-100.110.1.65}","port":${MYSQL_HOST_PORT:-3307}},
+          {"id":"mysql-router-2","kind":"tcp","host":"mysql-router-2","port":6446},
+          {"id":"minio-2","kind":"http","url":"http://minio-2:9000/minio/health/live"}
+        ]
+    ports:
+      - "${VM2_TAILSCALE_IP:-100.110.1.65}:${MONITOR_HEALTH_HOST_PORT:-3210}:3200"
+      - "127.0.0.1:${MONITOR_HEALTH_HOST_PORT:-3210}:3200"
+    volumes:
+      - monitor_vm2_data:/data
+    networks:
+      - app_net
+
+networks:
+  app_net:
+    driver: bridge
+
+volumes:
+  mysql_vm2_data:
+  minio_vm2_data:
+  caddy_vm2_data:
+  caddy_vm2_config:
+  monitor_vm2_data:

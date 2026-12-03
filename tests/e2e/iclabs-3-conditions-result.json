@@ -1,0 +1,106 @@
+{
+  "startedAt": "2026-12-02T23:18:53.115Z",
+  "finishedAt": "2026-12-02T23:21:31.249Z",
+  "results": [
+    {
+      "id": "kondisi_1",
+      "name": "Kondisi 1 — Satu container berhenti (worker-2 DOWN live + Chrome UI + non-zero Durasi Gangguan)",
+      "status": "PASS",
+      "elapsedMs": 84987,
+      "detail": "worker-2 DOWN in 54060ms (vm2=UP), Chrome live UI: w2=DOWN, vm2Down=false, flowing=21/paused=3, 0 console errors; recovery=24964ms; 1 ALERT + 1 RECOVERY matching INC-20261203-25A119 with Durasi Gangguan=30 detik"
+    },
+    {
+      "id": "kondisi_2",
+      "name": "Kondisi 2 — VM tidak terjangkau (grouped incident) + sinyal monitor hilang (UNKNOWN) + UI 16/16 tests",
+      "status": "PASS",
+      "elapsedMs": 2479,
+      "detail": "infra/monitor (ℹ pass 9) + targeted VM2 simulation PASS (2A: vm2 + 8 children DOWN, 1 grouped ALERT + 1 RECOVERY INC-20261203-90E7C5 durasi=45 detik, 0 child spam; 2B: SSH UP + peer lost -> vm2=UP, children=UNKNOWN); apps/admin_web (Tests  16 passed (16)) PASS"
+    },
+    {
+      "id": "kondisi_3",
+      "name": "Kondisi 3 — Repeated /status/v1 fetch failures on live https://staging.farming403.my.id -> Kedaluwarsa + paused flow",
+      "status": "PASS",
+      "elapsedMs": 21496,
+      "detail": "Live Chrome on https://staging.farming403.my.id: initial Normal (flowing=24/24, 26 rows) -> after 2x 503 polls: data-stale=true, Kedaluwarsa badge + banner ('Data status kedaluwarsa. Permintaan terbaru ke /status/v1 gagal berulang (2x) — snapshot terakhir tetap ditampilkan dan animasi alur dijeda.'), last snapshot retained (26 rows), flowing=0/24 paused, 0 console errors"
+    },
+    {
+      "id": "steady_state",
+      "name": "Post-test steady state (18/18 containers healthy & live /status/v1 24 UP + 2 UNMONITORED)",
+      "status": "PASS",
+      "elapsedMs": 5117,
+      "detail": "18/18 containers healthy (master=4, vm1=6, vm2=8); live https://staging.farming403.my.id/status/v1 HTTP 200, Cache-Control: no-store, 24 UP + 2 UNMONITORED"
+    }
+  ],
+  "metrics": {
+    "kondisi1": {
+      "downMs": 54060,
+      "recoveryMs": 24964,
+      "ui": {
+        "w2Status": "DOWN",
+        "w2Aria": "Worker 2 — Down",
+        "vm2Down": "false",
+        "flowingCount": 21,
+        "pausedCount": 3,
+        "w2Conns": [
+          {
+            "key": "worker2-minio2",
+            "flowing": false
+          },
+          {
+            "key": "worker2-routera",
+            "flowing": false
+          },
+          {
+            "key": "worker2-routerb",
+            "flowing": false
+          }
+        ],
+        "overflow": false
+      },
+      "incidentId": "INC-20261203-25A119",
+      "durasiGangguan": "30 detik",
+      "alertText": "🔴 GANGGUAN — Worker STT #2 (VM2)\nTarget: Worker STT #2 (VM2)\nWaktu: 2026-12-03 07:19:48 WITA\nDampak: Worker STT & replikasi audio pada VM2 tidak merespons /health/live; antrean diproses oleh Worker #1.\nID Insiden: INC-20261203-25A119\nStatus: https://staging.farming403.my.id/#arsitektur",
+      "recoveryText": "🟢 PULIH — Worker STT #2 (VM2)\nTarget: Worker STT #2 (VM2)\nWaktu Pulih: 2026-12-03 07:20:17 WITA\nDurasi Gangguan: 30 detik\nDampak: Worker STT & replikasi audio pada VM2 tidak merespons /health/live; antrean diproses oleh Worker #1.\nID Insiden: INC-20261203-25A119\nStatus: https://staging.farming403.my.id/#arsitektur"
+    },
+    "kondisi3": {
+      "initialFlowing": 24,
+      "totalConns": 24,
+      "intercepted503Count": 2,
+      "staleState": {
+        "stale": "true",
+        "hasKedaluwarsa": true,
+        "hasRepeatedBanner": true,
+        "bannerLine": "Data status kedaluwarsa. Permintaan terbaru ke /status/v1 gagal berulang (2x) — snapshot terakhir tetap ditampilkan dan animasi alur dijeda.",
+        "hasPausedBtn": true,
+        "flowing": 0,
+        "paused": 24,
+        "rows": 26
+      },
+      "consoleErrors": 0
+    },
+    "steadyState": {
+      "totalUp": 18,
+      "perVm": {
+        "master": 4,
+        "vm1": 6,
+        "vm2": 8
+      },
+      "publicCounts": {
+        "UP": 24,
+        "UNMONITORED": 2
+      }
+    },
+    "kondisi2": {
+      "sim": {
+        "ok": true,
+        "groupedIncidentId": "INC-20261203-90E7C5",
+        "groupedDurasi": "45 detik",
+        "alertCount": 1,
+        "recCount": 1,
+        "vm2ChildrenCount": 8
+      },
+      "monitorTests": "ℹ pass 9",
+      "webTests": "Tests  16 passed (16)"
+    }
+  }
+}

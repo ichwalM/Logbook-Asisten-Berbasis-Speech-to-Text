@@ -1,0 +1,54 @@
+# Secrets & environment files (NEVER commit real credentials)
+.env
+.env.*
+!.env.example
+*.env.local
+infra/staging.env
+infra/staging.env.*
+infra/*.env
+infra/*.env.local
+infra/env.*
+!infra/staging.env.example
+!infra/staging.env copy.example
+tailscale-server*.txt
+account.md
+/account.md
+
+# Node.js / TypeScript / Vite
+node_modules/
+dist/
+build/
+.vite/
+coverage/
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Flutter / Dart
+.dart_tool/
+.packages
+.pub-cache/
+.pub/
+apps/mobile_flutter/build/
+apps/mobile_flutter/.flutter-plugins
+apps/mobile_flutter/.flutter-plugins-dependencies
+apps/mobile_flutter/android/.gradle/
+apps/mobile_flutter/android/local.properties
+
+# Logs & OS artifacts
+*.log
+logs/
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.idea/
+.vscode/
+!.vscode/extensions.json
+
+# Local Docker / test temporary artifacts
+tmp/
+.cache/
+tests/e2e/tmp/

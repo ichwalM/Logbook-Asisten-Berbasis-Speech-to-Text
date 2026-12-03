@@ -1,0 +1,162 @@
+{
+  "startedAt": "2026-12-02T14:20:14.796Z",
+  "finishedAt": "2026-12-02T14:21:15.852Z",
+  "metrics": {
+    "audioFixture": {
+      "path": "tests/e2e/fixtures/sample-logbook.m4a",
+      "sizeBytes": 14421,
+      "sha256": "ef5b114b10eb65d82874177a860177fb7a391fb3f930e419a812425196e99549"
+    },
+    "caddyDistribution": {
+      "api-1": 10,
+      "api-2": 10,
+      "other": 0
+    },
+    "apiFailover": {
+      "failoverMs": 259,
+      "recoveryMs": 4825
+    },
+    "audioUploadMs": 27,
+    "minioFailoverRecoveryMs": 1414,
+    "workerCrashRecovery": {
+      "recoveryMs": 10202,
+      "reclaimedBy": "worker-2",
+      "attempts": 2,
+      "providerUsed": "router_b"
+    },
+    "parallelStt": {
+      "concurrentJob1Provider": "router_b",
+      "concurrentJob2Provider": "router_b",
+      "routerA": {
+        "transcriptionsCount": 1,
+        "chatCompletionsCount": 1,
+        "userAgents": [
+          "PresensiAsistenWorker/1.0 (+https://staging.farming403.my.id)"
+        ],
+        "lastSttModel": "gemini/gemini-2.5-flash"
+      },
+      "routerB": {
+        "transcriptionsCount": 3,
+        "chatCompletionsCount": 3,
+        "userAgents": [
+          "PresensiAsistenWorker/1.0 (+https://staging.farming403.my.id)"
+        ],
+        "lastSttModel": "mock-whisper-id-b"
+      }
+    },
+    "routerBDisabledProof": {
+      "healthMode": "disabled",
+      "routerAAttempts": 4,
+      "routerBTotalRequests": 0,
+      "finalLogbookStatus": "MANUAL_REVIEW"
+    }
+  },
+  "routerBStatus": {
+    "localE2eMode": "Tested via apps/worker live HTTP adapter against mock-9router-b (:4002) + unit-tested built-in ROUTER_B_MODE=mock adapter",
+    "realStagingStatus": "PENDING staging confirmation of 9Router B Indonesian STT model ID (ready for env-only activation with ROUTER_B_MODE=live)"
+  },
+  "tests": [
+    {
+      "name": "1.1 Caddy serves built Admin Web SPA at /",
+      "status": "PASS",
+      "elapsedMs": 3,
+      "detail": "HTTP 200 HTML served by Caddy"
+    },
+    {
+      "name": "1.2 Caddy LB distributes /api/v1/health across api-1 and api-2",
+      "status": "PASS",
+      "elapsedMs": 20,
+      "detail": "20 requests -> api-1: 10, api-2: 10"
+    },
+    {
+      "name": "1.3 Stopping api-1 fails over cleanly to api-2 and recovers on restart",
+      "status": "PASS",
+      "elapsedMs": 5993,
+      "detail": "10/10 served by api-2 during api-1 outage (failover 259ms), api-1 rejoined LB (4825ms)"
+    },
+    {
+      "name": "2.1 Admin login, RBAC enforcement, Lab CRUD & QR rotation",
+      "status": "PASS",
+      "elapsedMs": 116,
+      "detail": "Admin authenticated; created E2EA-0937 (QR rotated v1->v2) and E2EB-0937"
+    },
+    {
+      "name": "2.2 Assistant creation, email+NIM login, refresh token, and RBAC denial on admin API",
+      "status": "PASS",
+      "elapsedMs": 209,
+      "detail": "Email & NIM login + refresh OK; ASSISTANT blocked (403) from /admin/summary"
+    },
+    {
+      "name": "2.3 Full Assistant Flow: QR check-in, duplicate guard, wrong-lab guard, check-out, M4A upload, STT+AI format, edit & confirm",
+      "status": "PASS",
+      "elapsedMs": 2321,
+      "detail": "E2E flow complete: upload 27ms, STT provider=router_b, check_out_at != confirmed_at, raw/ai/final preserved, private audio SHA-256 verified"
+    },
+    {
+      "name": "3.1 Cross-backend Idempotency-Key check-in & check-out (api-1 -> api-2 -> Caddy) with zero duplicate MySQL rows",
+      "status": "PASS",
+      "elapsedMs": 339,
+      "detail": "api-1 -> api-2 -> Caddy retries identical (attendance_id=01a23720-c2c6-7c93-94fc-e366ca318834, MySQL rows=1), payload mismatch -> 409"
+    },
+    {
+      "name": "4.1 Async MinIO-1 -> MinIO-2 audio replication with identical SHA-256 checksum",
+      "status": "PASS",
+      "elapsedMs": 97,
+      "detail": "Verified identical SHA-256 (ef5b114b10eb65d8...) on both MinIO-1 and MinIO-2 for audio/2026-12-02/01a23720-b943-7a85-ba72-8c39d6ce3f7f/01a23720-b953-7c1e-a4c2-2311d8636ae2.m4a"
+    },
+    {
+      "name": "4.2 MinIO-1 outage failover upload to MinIO-2 + async replication back to MinIO-1 after recovery",
+      "status": "PASS",
+      "elapsedMs": 4913,
+      "detail": "Upload succeeded on minio-2 while minio-1 stopped; after restart, replicated back to minio-1 in 1414ms with identical SHA-256"
+    },
+    {
+      "name": "4.3 MinIO least-privilege app key: presensi-audio object R/W allowed, Admin/CreateBucket/other-bucket AccessDenied (403)",
+      "status": "PASS",
+      "elapsedMs": 25,
+      "detail": "Verified on both minio-1 & minio-2: presensi-audio R/W=200/204; Admin API / CreateBucket / List+Put+Get other-bucket=403 AccessDenied"
+    },
+    {
+      "name": "5.1 Worker SIGKILL mid-job -> lease expiry -> worker-2 reclaims cleanly with zero duplicate logbooks",
+      "status": "PASS",
+      "elapsedMs": 13338,
+      "detail": "worker-1 SIGKILLed mid-lease -> worker-2 reclaimed after lease expiry in 10202ms (attempts=2, logbooks=1)"
+    },
+    {
+      "name": "6.1 9Router A HTTP 429 on STT -> automatic failover to 9Router B (mock adapter)",
+      "status": "PASS",
+      "elapsedMs": 3202,
+      "detail": "Router A injected fail_429 (errors=1) -> failed over to Router B (stt=router_b, fmt=router_a, UA verified)"
+    },
+    {
+      "name": "6.2 9Router A timeout on STT -> automatic failover to 9Router B (mock adapter)",
+      "status": "PASS",
+      "elapsedMs": 8242,
+      "detail": "Router A injected timeout (errors=1) -> failed over to Router B (stt=router_b, fmt=router_a, UA verified)"
+    },
+    {
+      "name": "6.3 9Router A HTTP 503 on formatter -> automatic failover to 9Router B (mock adapter)",
+      "status": "PASS",
+      "elapsedMs": 3204,
+      "detail": "Router A injected fail_503 (errors=1) -> failed over to Router B (stt=router_a, fmt=router_b, UA verified)"
+    },
+    {
+      "name": "6.4 Worker A & Worker B job receipt, User-Agent header, and parallel STT execution (/ __stats proof)",
+      "status": "PASS",
+      "elapsedMs": 7064,
+      "detail": "Router A (stt=1, chat=1) & Router B (stt=3, chat=3) both received jobs with User-Agent 'PresensiAsistenWorker/1.0 (+https://staging.farming403.my.id)'"
+    },
+    {
+      "name": "6.5 ROUTER_B_MODE=disabled: Router B never called/mocked, /health reports disabled, permanent Router A failure -> MANUAL_REVIEW + manual confirm",
+      "status": "PASS",
+      "elapsedMs": 11925,
+      "detail": "/health B.mode=disabled; Router A failed 4x -> Router B totalRequests=0 -> MANUAL_REVIEW -> manual-fallback COMPLETED"
+    },
+    {
+      "name": "6.6 Telegram monitor dry-run service health & 3 separate check types verification",
+      "status": "PASS",
+      "elapsedMs": 4,
+      "detail": "Monitor dry-run healthy with 3 separate check types (vm_reachability, mysql_health, backend_health)"
+    }
+  ]
+}

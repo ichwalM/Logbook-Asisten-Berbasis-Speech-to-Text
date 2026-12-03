@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <!-- Warm Lab Journal paper seal plate -->
+  <rect x="2" y="2" width="60" height="60" rx="10" fill="#F6F1E4" stroke="#232920" stroke-width="3" />
+  <!-- Inner hairline ledger calibration frame -->
+  <rect x="8.5" y="8.5" width="47" height="47" rx="5.5" fill="#FFFDF7" stroke="#C8C0AE" stroke-width="1.25" />
+  <!-- Subtle journal margin rule -->
+  <line x1="25.5" y1="12.5" x2="25.5" y2="51.5" stroke="#DED8C9" stroke-width="1.25" />
+  <!-- Monogram I: architectural ledger pillar with crisp serif cap & foot -->
+  <path d="M14.5 18.5H22.5M14.5 45.5H22.5" stroke="#232920" stroke-width="3.2" stroke-linecap="square" />
+  <rect x="16" y="18.5" width="5" height="27" fill="#232920" />
+  <!-- Monogram C: open architectural bracket connecting distributed nodes -->
+  <path d="M44.5 20.5H32V43.5H44.5" stroke="#232920" stroke-width="5" stroke-linecap="square" stroke-linejoin="miter" />
+  <!-- Primary live node (stamp-red accent) -->
+  <circle cx="46.5" cy="20.5" r="4.8" fill="#A33B28" />
+  <!-- Secondary operational node (olive ink) -->
+  <circle cx="46.5" cy="43.5" r="4.2" fill="#3B513C" />
+</svg>

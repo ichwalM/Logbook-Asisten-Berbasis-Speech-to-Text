@@ -1,0 +1,1728 @@
+openapi: 3.1.0
+info:
+  title: Sistem Presensi Asisten Terdistribusi API
+  version: 1.0.0
+  description: |
+    Canonical REST API contract for Sistem Presensi Asisten Terdistribusi.
+    Designed for 100% compatibility with apps/mobile_flutter/ (Asisten Android app)
+    and apps/admin_web/ (Admin Dashboard), backed by MySQL 8.0 InnoDB Cluster
+    and dual MinIO private object storage.
+
+    ### Global Conventions
+    - **Envelope**: All JSON responses (except binary audio streams) use `{ success, data, meta }`
+      for 2xx and `{ success: false, error: { code, message, retryable, details? }, meta }` for 4xx/5xx.
+    - **Timestamps**: Stored and serialized in ISO-8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`).
+      `business_date` is formatted as `YYYY-MM-DD` in `Asia/Makassar` (WITA, UTC+8).
+    - **IDs**: UUIDv7 (36-char lowercase string).
+    - **Idempotency**: All assistant mutation endpoints accept and require `Idempotency-Key`
+      (UUID). Keys are persisted in MySQL (`idempotency_keys`) so retries across `api-1` and `api-2`
+      return identical responses without duplicate mutations. Reusing the same key with a different
+      payload returns `409 IDEMPOTENCY_KEY_REUSED`.
+    - **RBAC**: Canonical roles are `ASSISTANT` and `ADMIN` (matching Flutter `UserProfile` and
+      `roleLabel`). Admin user creation/update accepts `"ASISTEN"` as an input alias and normalizes
+      it to `"ASSISTANT"`.
+servers:
+  - url: http://localhost:8080
+    description: Local Caddy Load Balancer (docker-compose.local.yml)
+  - url: http://127.0.0.1:3000
+    description: Local direct NestJS API (dev)
+  - url: https://staging.farming403.my.id
+    description: Staging via Cloudflare Tunnel + dual Caddy ingress
+
+tags:
+  - name: Health
+    description: Liveness, readiness, and load-balancer health probes
+  - name: PublicStatus
+    description: Public operational status snapshot served by Caddy + Monitor (independent of API/MySQL)
+  - name: Auth
+    description: Authentication, token refresh, logout, and profile
+  - name: Attendance
+    description: Assistant QR check-in, check-out, active session, and history
+  - name: Logbooks
+    description: Audio upload, STT polling, manual fallback, confirmation, and private audio stream
+  - name: Admin
+    description: Admin Dashboard endpoints (RBAC role ADMIN)
+
+security:
+  - BearerAuth: []
+
+paths:
+  /health:
+    get:
+      tags: [Health]
+      summary: Service health check (root alias)
+      security: []
+      responses:
+        "200":
+          description: Healthy (process + MySQL reachable)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthEnvelope"
+        "503":
+          description: Unhealthy (MySQL unreachable or quorum lost)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /health/live:
+    get:
+      tags: [Health]
+      summary: Liveness probe (no external dependency check)
+      security: []
+      responses:
+        "200":
+          description: Process alive
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthEnvelope"
+
+  /health/ready:
+    get:
+      tags: [Health]
+      summary: Readiness probe (verifies MySQL connectivity)
+      security: []
+      responses:
+        "200":
+          description: Ready to serve traffic
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthEnvelope"
+        "503":
+          description: Not ready (DB unavailable)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /api/v1/health:
+    get:
+      tags: [Health]
+      summary: Load-balancer health check used by Caddy and Telegram monitor
+      security: []
+      responses:
+        "200":
+          description: Healthy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthEnvelope"
+        "503":
+          description: Unhealthy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /status/v1:
+    get:
+      tags: [PublicStatus]
+      summary: Public operational status snapshot for ICLABS homepage (26 stable IDs)
+      description: |
+        Served directly by Caddy (`caddy-master`, `caddy-vm2`) upstreaming to `monitor-master`
+        and `monitor-vm1` over Tailscale so status remains available even if `api-1`, `api-2`,
+        and MySQL are down.
+        Strict allowlist schema: MUST ONLY return `updatedAt` and `components[{id, status, checkedAt}]`.
+        NEVER expose probe URLs, credentials, IPs, or raw errors.
+        Always sends `Cache-Control: no-store`. Returns HTTP `503` if no fresh snapshot is available.
+      security: []
+      responses:
+        "200":
+          description: Fresh public operational status snapshot
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicStatusResponse"
+        "503":
+          description: No fresh snapshot available
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [error]
+                properties:
+                  error:
+                    type: string
+                    example: Status snapshot unavailable or stale
+
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      summary: Login with email or NIM and password
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthTokenEnvelope"
+        "401":
+          description: Invalid credentials (`AUTH_INVALID`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Account disabled (`ACCOUNT_DISABLED`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /api/v1/auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Rotate refresh token and issue new access token
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token:
+                  type: string
+      responses:
+        "200":
+          description: Token refreshed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthTokenEnvelope"
+        "401":
+          description: Refresh token invalid, expired, or revoked (`AUTH_INVALID`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /api/v1/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Revoke current refresh token session
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                refresh_token:
+                  type: string
+      responses:
+        "200":
+          description: Session revoked
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessMetaEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [revoked]
+                        properties:
+                          revoked:
+                            type: boolean
+                            example: true
+
+  /api/v1/me:
+    get:
+      tags: [Auth]
+      summary: Get authenticated user profile
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+      responses:
+        "200":
+          description: Current user profile
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessMetaEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/UserProfile"
+        "401":
+          description: Unauthorized (`AUTH_INVALID`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /api/v1/attendance/current:
+    get:
+      tags: [Attendance]
+      summary: Get current active attendance session and pending logbook
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+      responses:
+        "200":
+          description: Current attendance state
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessMetaEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/CurrentAttendanceResponse"
+
+  /api/v1/attendance/history:
+    get:
+      tags: [Attendance]
+      summary: Paginated attendance history for the authenticated assistant
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: status
+          in: query
+          schema:
+            $ref: "#/components/schemas/AttendanceStatus"
+      responses:
+        "200":
+          description: Attendance history page
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessMetaEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [items, pagination]
+                        properties:
+                          items:
+                            type: array
+                            items:
+                              $ref: "#/components/schemas/AttendanceRecord"
+                          pagination:
+                            $ref: "#/components/schemas/PaginationMeta"
+
+  /api/v1/attendance/check-in:
+    post:
+      tags: [Attendance]
+      summary: Check in to a laboratory by scanning its static QR code
+      description: |
+        Enforces at most one active session (`CHECKED_IN` or `PENDING_LOGBOOK`) per assistant.
+        Protected by MySQL-backed `Idempotency-Key` shared across `api-1` and `api-2`.
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QrScanRequest"
+      responses:
+        "201":
+          description: Checked in successfully
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessMetaEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/AttendanceRecord"
+        "409":
+          description: Active session already exists (`ACTIVE_ATTENDANCE_EXISTS`) or idempotency collision (`IDEMPOTENCY_KEY_REUSED`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: Invalid QR (`QR_INVALID`) or disabled lab (`LAB_DISABLED`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /api/v1/attendance/{attendance_id}/check-out:
+    post:
+      tags: [Attendance]
+      summary: Scan same lab QR to check out and transition session to PENDING_LOGBOOK
+      description: |
+        Records `checkout_scanned_at` (separate from final `completed_at` / `confirmed_at`),
+        transitions attendance to `PENDING_LOGBOOK`, and creates an initial `DRAFT` logbook row
+        in a single MySQL transaction.
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: attendance_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QrScanRequest"
+      responses:
+        "200":
+          description: Check-out scanned; logbook created
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessMetaEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/CheckOutResult"
+        "404":
+          description: Active attendance not found (`ACTIVE_ATTENDANCE_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: Invalid state transition or idempotency collision
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: QR invalid (`QR_INVALID`) or different lab (`LAB_MISMATCH`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /api/v1/logbooks/{logbook_id}/audio:
+    post:
+      tags: [Logbooks]
+      summary: Upload voice recording (M4A/audio) for STT + AI logbook formatting
+      description: |
+        Streams private audio to Primary MinIO (automatically falling back to Secondary MinIO
+        if Primary is unreachable), computes SHA-256, records audio metadata + `stt_jobs` +
+        `audio_replication_jobs` in MySQL inside one transaction, and immediately returns `202 Accepted`.
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: logbook_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: Audio recording (max 15 MB, M4A preferred from Flutter)
+                duration_seconds:
+                  type: string
+                  description: Optional integer duration in seconds (max 180)
+      responses:
+        "202":
+          description: Audio persisted to at least one MinIO node and STT + replication jobs queued
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessMetaEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/AudioUploadResult"
+        "413":
+          description: File exceeds 15 MB (`AUDIO_TOO_LARGE`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: Invalid audio format/empty (`INVALID_AUDIO`) or logbook already confirmed (re-upload from `MANUAL_REVIEW` is allowed)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Both MinIO nodes or MySQL unreachable (`STORAGE_UNAVAILABLE` / `DB_UNAVAILABLE`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /api/v1/logbooks/{logbook_id}/retry:
+    post:
+      tags: [Logbooks]
+      summary: Retry AI transcription and formatting on an existing uploaded audio recording
+      description: |
+        Allowed for authenticated `ASSISTANT` owner or `ADMIN` when the logbook has an existing
+        uploaded audio (`audio_object_key`) and is in `MANUAL_REVIEW` / `AUDIO_PENDING` / failed job state.
+        - If already `CONFIRMED` -> `409 LOGBOOK_ALREADY_CONFIRMED`.
+        - If no audio was uploaded (`audio_object_key` empty) -> `422 AUDIO_MISSING`.
+        - If already `PROCESSING` with an active `QUEUED`/`LEASED` `stt_jobs` row -> idempotently
+          returns `202 Accepted` with the current `LogbookDetail` (no duplicate job created).
+        - Otherwise resets `logbooks.status = 'PROCESSING'`, `source = 'AI_REVIEWED'`, enqueues a fresh
+          `QUEUED` row in `stt_jobs` (`attempts = 0`), writes an audit entry, and returns `202 Accepted`.
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Optional client-generated UUIDv7 stable across retries.
+          schema:
+            type: string
+            minLength: 8
+            maxLength: 128
+        - name: logbook_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "202":
+          description: AI processing re-queued (or already active in PROCESSING)
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessMetaEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/LogbookDetail"
+        "403":
+          description: Not owner or admin (`FORBIDDEN`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: Logbook not found (`NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: Logbook already confirmed (`LOGBOOK_ALREADY_CONFIRMED`) or idempotency reuse (`IDEMPOTENCY_KEY_REUSED`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: Uploaded audio missing (`AUDIO_MISSING`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /api/v1/logbooks/{logbook_id}:
+    get:
+      tags: [Logbooks]
+      summary: Poll or inspect logbook status, raw transcript, and AI-formatted draft
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+        - name: logbook_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Logbook detail
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessMetaEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/LogbookDetail"
+        "403":
+          description: Not owner or admin
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: Logbook not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /api/v1/logbooks/{logbook_id}/manual-fallback:
+    post:
+      tags: [Logbooks]
+      summary: Save manual logbook draft when AI is unavailable or manual entry is chosen
+      description: |
+        Marks `source = MANUAL_FALLBACK` and transitions status to `MANUAL_REVIEW`,
+        preserving any existing `raw_transcript` and `ai_formatted_text`. Returns full
+        `LogbookDetail` for Flutter's `LogbookReviewScreen`.
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: logbook_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [final_text]
+              properties:
+                final_text:
+                  type: string
+                  minLength: 1
+                reason:
+                  type: string
+      responses:
+        "200":
+          description: Manual draft saved
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessMetaEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/LogbookDetail"
+
+  /api/v1/logbooks/{logbook_id}/confirm:
+    post:
+      tags: [Logbooks]
+      summary: Confirm reviewed/edited logbook and complete attendance session
+      description: |
+        Atomically inside a MySQL transaction (with row locks):
+        - Keeps `raw_transcript` and `ai_formatted_text` untouched.
+        - Stores edited `final_text`, sets `logbooks.status = CONFIRMED`, sets `confirmed_at = NOW(3)`.
+        - Sets `attendance_sessions.status = COMPLETED`, `checked_out_at = checkout_scanned_at`,
+          and `completed_at = confirmed_at` (so scan-out time and confirmation time are stored separately).
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: logbook_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [final_text, acknowledged]
+              properties:
+                final_text:
+                  type: string
+                  minLength: 1
+                acknowledged:
+                  type: boolean
+                  const: true
+      responses:
+        "200":
+          description: Logbook confirmed and attendance marked COMPLETED
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessMetaEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/LogbookConfirmationResult"
+        "409":
+          description: Already confirmed (`LOGBOOK_ALREADY_CONFIRMED`) or idempotency mismatch
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: Logbook not ready (`LOGBOOK_NOT_READY`) or acknowledgment false
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /api/v1/logbooks/{logbook_id}/audio-access:
+    get:
+      tags: [Logbooks]
+      summary: Stream private audio recording for owner or ADMIN
+      description: |
+        Authenticated proxy stream from healthy MinIO (tries `audio_primary_node` first,
+        falls back to alternate MinIO node). Never exposes MinIO credentials.
+      parameters:
+        - name: logbook_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Audio binary stream
+          headers:
+            X-Audio-Sha256:
+              schema:
+                type: string
+          content:
+            audio/mp4:
+              schema:
+                type: string
+                format: binary
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "404":
+          description: Audio object not found (`OBJECT_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  # ==================== ADMIN ENDPOINTS (RBAC: ADMIN) ====================
+
+  /api/v1/admin/summary:
+    get:
+      tags: [Admin]
+      summary: Dashboard Ringkasan KPIs, per-lab activity, pending queue, and recent sessions
+      parameters:
+        - name: date
+          in: query
+          description: Business date (YYYY-MM-DD, WITA). Defaults to today WITA.
+          schema:
+            type: string
+            format: date
+      responses:
+        "200":
+          description: Admin summary payload
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessMetaEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/AdminSummaryResponse"
+
+  /api/v1/admin/attendance:
+    get:
+      tags: [Admin]
+      summary: List and filter all attendance sessions (Admin Presensi screen)
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, default: 1, minimum: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 20, minimum: 1, maximum: 100 }
+        - name: search
+          in: query
+          description: Filter by assistant full_name or NIM
+          schema: { type: string }
+        - name: lab_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: lab_code
+          in: query
+          schema: { type: string }
+        - name: status
+          in: query
+          schema:
+            $ref: "#/components/schemas/AttendanceStatus"
+        - name: date
+          in: query
+          description: Filter by business_date (YYYY-MM-DD)
+          schema: { type: string, format: date }
+      responses:
+        "200":
+          description: Paginated attendance list
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessMetaEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [items, pagination]
+                        properties:
+                          items:
+                            type: array
+                            items:
+                              $ref: "#/components/schemas/AdminAttendanceItem"
+                          pagination:
+                            $ref: "#/components/schemas/PaginationMeta"
+
+  /api/v1/admin/attendance/{attendance_id}:
+    get:
+      tags: [Admin]
+      summary: Get detailed attendance session with full logbook and audit trail
+      parameters:
+        - name: attendance_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Full attendance detail
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessMetaEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/AdminAttendanceDetail"
+
+  /api/v1/admin/attendance/{attendance_id}/void:
+    post:
+      tags: [Admin]
+      summary: Void an active or pending attendance session with audit reason
+      parameters:
+        - name: attendance_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason:
+                  type: string
+                  minLength: 3
+      responses:
+        "200":
+          description: Session voided
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessMetaEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/AttendanceRecord"
+
+  /api/v1/admin/logbooks:
+    get:
+      tags: [Admin]
+      summary: List and filter logbooks (Admin Logbook screen)
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, default: 1, minimum: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 20, minimum: 1, maximum: 100 }
+        - name: search
+          in: query
+          schema: { type: string }
+        - name: lab_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: lab_code
+          in: query
+          schema: { type: string }
+        - name: status
+          in: query
+          schema:
+            $ref: "#/components/schemas/LogbookStatus"
+        - name: source
+          in: query
+          schema:
+            $ref: "#/components/schemas/LogbookSource"
+      responses:
+        "200":
+          description: Paginated logbook list
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessMetaEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [items, pagination]
+                        properties:
+                          items:
+                            type: array
+                            items:
+                              $ref: "#/components/schemas/AdminLogbookItem"
+                          pagination:
+                            $ref: "#/components/schemas/PaginationMeta"
+
+  /api/v1/admin/logbooks/{logbook_id}:
+    get:
+      tags: [Admin]
+      summary: Get full logbook detail (raw transcript, AI text, final text, job & replication status)
+      parameters:
+        - name: logbook_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Full admin logbook detail
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessMetaEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/AdminLogbookItem"
+
+  /api/v1/admin/logbooks/{logbook_id}/audio:
+    get:
+      tags: [Admin]
+      summary: Authenticated private audio download/playback for admin
+      parameters:
+        - name: logbook_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Audio stream
+          headers:
+            X-Audio-Sha256:
+              schema:
+                type: string
+          content:
+            audio/mp4:
+              schema:
+                type: string
+                format: binary
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+
+  /api/v1/admin/users:
+    get:
+      tags: [Admin]
+      summary: List assistant and admin accounts
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, default: 1, minimum: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 50, minimum: 1, maximum: 100 }
+        - name: search
+          in: query
+          schema: { type: string }
+        - name: role
+          in: query
+          schema:
+            $ref: "#/components/schemas/UserRole"
+        - name: status
+          in: query
+          schema:
+            $ref: "#/components/schemas/AccountStatus"
+      responses:
+        "200":
+          description: User list
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessMetaEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [items, pagination]
+                        properties:
+                          items:
+                            type: array
+                            items:
+                              $ref: "#/components/schemas/UserProfile"
+                          pagination:
+                            $ref: "#/components/schemas/PaginationMeta"
+    post:
+      tags: [Admin]
+      summary: Create new assistant or admin account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [nim, email, full_name, password]
+              properties:
+                nim: { type: string, minLength: 3, maxLength: 32 }
+                email: { type: string, format: email }
+                full_name: { type: string, minLength: 2, maxLength: 120 }
+                password: { type: string, minLength: 8 }
+                role:
+                  type: string
+                  enum: [ASSISTANT, ADMIN, ASISTEN]
+                  default: ASSISTANT
+                  description: '"ASISTEN" is accepted as an alias and stored as "ASSISTANT".'
+      responses:
+        "201":
+          description: User created
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessMetaEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/UserProfile"
+        "409":
+          description: Duplicate email or NIM (`DUPLICATE_USER`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /api/v1/admin/users/{user_id}:
+    patch:
+      tags: [Admin]
+      summary: Update assistant/admin profile, role, password, or active status
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                nim: { type: string }
+                email: { type: string, format: email }
+                full_name: { type: string }
+                role:
+                  type: string
+                  enum: [ASSISTANT, ADMIN, ASISTEN]
+                status:
+                  $ref: "#/components/schemas/AccountStatus"
+                password:
+                  type: string
+                  minLength: 8
+      responses:
+        "200":
+          description: User updated
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessMetaEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/UserProfile"
+
+  /api/v1/admin/laboratories:
+    get:
+      tags: [Admin]
+      summary: List laboratories and their active QR metadata
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, default: 1, minimum: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 50, minimum: 1, maximum: 100 }
+        - name: status
+          in: query
+          schema:
+            $ref: "#/components/schemas/AccountStatus"
+      responses:
+        "200":
+          description: Laboratory list
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessMetaEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [items, pagination]
+                        properties:
+                          items:
+                            type: array
+                            items:
+                              $ref: "#/components/schemas/LaboratoryDetail"
+                          pagination:
+                            $ref: "#/components/schemas/PaginationMeta"
+    post:
+      tags: [Admin]
+      summary: Create a laboratory with an initial static QR token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [lab_code, name]
+              properties:
+                lab_code: { type: string, minLength: 2, maxLength: 32, example: LAB-JAR }
+                name: { type: string, minLength: 2, maxLength: 120, example: Lab Jaringan }
+                room: { type: string, maxLength: 120, example: Ruang A.02 }
+      responses:
+        "201":
+          description: Laboratory created with active QR payload
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessMetaEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/LaboratoryDetail"
+
+  /api/v1/admin/laboratories/{lab_id}:
+    patch:
+      tags: [Admin]
+      summary: Update laboratory metadata or active status
+      parameters:
+        - name: lab_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                room: { type: string }
+                status:
+                  $ref: "#/components/schemas/AccountStatus"
+      responses:
+        "200":
+          description: Laboratory updated
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessMetaEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/LaboratoryDetail"
+
+  /api/v1/admin/laboratories/{lab_id}/rotate-qr:
+    post:
+      tags: [Admin]
+      summary: Rotate laboratory static QR token (invalidates previous QR immediately)
+      parameters:
+        - name: lab_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: QR rotated
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessMetaEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/LaboratoryDetail"
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    XRequestId:
+      name: X-Request-Id
+      in: header
+      required: false
+      description: Optional client-supplied UUIDv7 correlation ID echoed in meta.request_id.
+      schema:
+        type: string
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Client-generated UUIDv7 stable across retries of the same logical mutation.
+      schema:
+        type: string
+        minLength: 8
+        maxLength: 128
+
+  schemas:
+    UserRole:
+      type: string
+      enum: [ASSISTANT, ADMIN]
+    AccountStatus:
+      type: string
+      enum: [ACTIVE, DISABLED]
+    AttendanceStatus:
+      type: string
+      enum: [CHECKED_IN, PENDING_LOGBOOK, COMPLETED, VOIDED]
+    CurrentAttendanceState:
+      type: string
+      enum: [NO_ACTIVE_ATTENDANCE, CHECKED_IN, PENDING_LOGBOOK]
+    LogbookStatus:
+      type: string
+      enum: [DRAFT, AUDIO_PENDING, PROCESSING, READY_REVIEW, MANUAL_REVIEW, CONFIRMED]
+    LogbookSource:
+      type: string
+      enum: [AI_REVIEWED, MANUAL_FALLBACK]
+    JobStatus:
+      type: string
+      enum: [QUEUED, LEASED, RETRY_WAIT, SUCCEEDED, FAILED_FINAL]
+
+    ResponseMeta:
+      type: object
+      required: [request_id, server_time]
+      properties:
+        request_id:
+          type: string
+        server_time:
+          type: string
+          format: date-time
+        instance_id:
+          type: string
+          example: api-1
+
+    SuccessMetaEnvelope:
+      type: object
+      required: [success, meta]
+      properties:
+        success:
+          type: boolean
+          const: true
+        meta:
+          $ref: "#/components/schemas/ResponseMeta"
+
+    ErrorEnvelope:
+      type: object
+      required: [success, error, meta]
+      properties:
+        success:
+          type: boolean
+          const: false
+        error:
+          type: object
+          required: [code, message, retryable]
+          properties:
+            code:
+              type: string
+              enum:
+                - AUTH_INVALID
+                - ACCOUNT_DISABLED
+                - FORBIDDEN
+                - NOT_FOUND
+                - VALIDATION_ERROR
+                - DUPLICATE_USER
+                - DUPLICATE_LAB
+                - QR_INVALID
+                - LAB_DISABLED
+                - ACTIVE_ATTENDANCE_EXISTS
+                - ACTIVE_ATTENDANCE_NOT_FOUND
+                - LAB_MISMATCH
+                - ATTENDANCE_NOT_PENDING
+                - LOGBOOK_NOT_READY
+                - LOGBOOK_ALREADY_CONFIRMED
+                - INVALID_AUDIO
+                - AUDIO_MISSING
+                - AUDIO_TOO_LARGE
+                - OBJECT_NOT_FOUND
+                - IDEMPOTENCY_KEY_REQUIRED
+                - IDEMPOTENCY_KEY_REUSED
+                - STORAGE_UNAVAILABLE
+                - DB_UNAVAILABLE
+                - RATE_LIMITED
+                - INTERNAL_ERROR
+            message:
+              type: string
+            retryable:
+              type: boolean
+            details:
+              type: object
+              additionalProperties: true
+        meta:
+          $ref: "#/components/schemas/ResponseMeta"
+
+    HealthEnvelope:
+      allOf:
+        - $ref: "#/components/schemas/SuccessMetaEnvelope"
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [status, service, instance_id, db, timestamp]
+              properties:
+                status:
+                  type: string
+                  enum: [ok, degraded]
+                service:
+                  type: string
+                  example: api
+                instance_id:
+                  type: string
+                  example: api-1
+                db:
+                  type: string
+                  enum: [ok, error]
+                minio:
+                  type: object
+                  properties:
+                    primary: { type: string, enum: [ok, degraded, error] }
+                    secondary: { type: string, enum: [ok, degraded, error] }
+                uptime_seconds:
+                  type: integer
+                timestamp:
+                  type: string
+                  format: date-time
+
+    LoginRequest:
+      type: object
+      required: [login, password]
+      properties:
+        login:
+          type: string
+          description: Registered email address or assistant NIM
+        password:
+          type: string
+        device_label:
+          type: string
+
+    UserProfile:
+      type: object
+      required: [user_id, nim, email, full_name, role, status]
+      properties:
+        user_id: { type: string, format: uuid }
+        nim: { type: string }
+        email: { type: string, format: email }
+        full_name: { type: string }
+        role: { $ref: "#/components/schemas/UserRole" }
+        status: { $ref: "#/components/schemas/AccountStatus" }
+        created_at: { type: string, format: date-time }
+
+    AuthTokenEnvelope:
+      allOf:
+        - $ref: "#/components/schemas/SuccessMetaEnvelope"
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [access_token, refresh_token, token_type, expires_in, user]
+              properties:
+                access_token: { type: string }
+                refresh_token: { type: string }
+                token_type: { type: string, const: Bearer }
+                expires_in: { type: integer, example: 900 }
+                user: { $ref: "#/components/schemas/UserProfile" }
+
+    QrScanRequest:
+      type: object
+      required: [qr_payload]
+      properties:
+        qr_payload:
+          type: string
+          example: LABQR:v1:opaque-token
+        latitude:
+          type: number
+          nullable: true
+        longitude:
+          type: number
+          nullable: true
+        accuracy_meters:
+          type: number
+          nullable: true
+
+    AttendanceRecord:
+      type: object
+      required:
+        - attendance_id
+        - user_id
+        - lab_id
+        - business_date
+        - checked_in_at
+        - status
+        - version
+      properties:
+        attendance_id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        lab_id: { type: string, format: uuid }
+        lab_code: { type: string, nullable: true }
+        lab_name: { type: string, nullable: true }
+        business_date: { type: string, format: date, example: "2026-12-02" }
+        checked_in_at: { type: string, format: date-time }
+        checkout_scanned_at: { type: string, format: date-time, nullable: true }
+        checked_out_at: { type: string, format: date-time, nullable: true }
+        completed_at: { type: string, format: date-time, nullable: true }
+        status: { $ref: "#/components/schemas/AttendanceStatus" }
+        version: { type: integer, minimum: 1 }
+
+    SttJobSummary:
+      type: object
+      properties:
+        job_id: { type: string, format: uuid }
+        status: { $ref: "#/components/schemas/JobStatus" }
+        attempts: { type: integer }
+        max_attempts: { type: integer }
+        provider_used: { type: string, nullable: true }
+        formatter_provider_used: { type: string, nullable: true }
+        error_code: { type: string, nullable: true }
+        error_message: { type: string, nullable: true }
+
+    LogbookDetail:
+      type: object
+      required: [logbook_id, attendance_id, status, has_audio, version]
+      properties:
+        logbook_id: { type: string, format: uuid }
+        attendance_id: { type: string, format: uuid }
+        status: { $ref: "#/components/schemas/LogbookStatus" }
+        has_audio: { type: boolean }
+        audio_content_type: { type: string, nullable: true }
+        audio_size_bytes: { type: integer, nullable: true }
+        audio_sha256: { type: string, nullable: true }
+        audio_primary_node: { type: string, enum: [minio-1, minio-2], nullable: true }
+        replicated_to_secondary: { type: boolean }
+        raw_transcript: { type: string, nullable: true }
+        ai_formatted_text: { type: string, nullable: true }
+        final_text: { type: string, nullable: true }
+        source: { $ref: "#/components/schemas/LogbookSource", nullable: true }
+        stt_provider: { type: string, nullable: true }
+        formatter_provider: { type: string, nullable: true }
+        confirmed_at: { type: string, format: date-time, nullable: true }
+        version: { type: integer, minimum: 1 }
+        job:
+          $ref: "#/components/schemas/SttJobSummary"
+          nullable: true
+
+    CurrentAttendanceResponse:
+      type: object
+      required: [state]
+      properties:
+        state: { $ref: "#/components/schemas/CurrentAttendanceState" }
+        attendance:
+          $ref: "#/components/schemas/AttendanceRecord"
+          nullable: true
+        logbook:
+          $ref: "#/components/schemas/LogbookDetail"
+          nullable: true
+        last_completed_attendance:
+          $ref: "#/components/schemas/AttendanceRecord"
+          nullable: true
+
+    CheckOutResult:
+      type: object
+      required: [attendance_id, logbook_id, status, checkout_scanned_at, logbook_status]
+      properties:
+        attendance_id: { type: string, format: uuid }
+        logbook_id: { type: string, format: uuid }
+        status: { type: string, const: PENDING_LOGBOOK }
+        checkout_scanned_at: { type: string, format: date-time }
+        logbook_status: { type: string, const: DRAFT }
+
+    AudioUploadResult:
+      type: object
+      required: [logbook_id, job_id, status, audio_content_type, audio_size_bytes, audio_sha256]
+      properties:
+        logbook_id: { type: string, format: uuid }
+        job_id: { type: string, format: uuid }
+        status: { type: string, const: PROCESSING }
+        audio_content_type: { type: string }
+        audio_size_bytes: { type: integer }
+        audio_sha256: { type: string }
+        stored_node: { type: string, enum: [minio-1, minio-2] }
+
+    LogbookConfirmationResult:
+      type: object
+      required:
+        - attendance_id
+        - logbook_id
+        - attendance_status
+        - logbook_status
+        - source
+        - checked_out_at
+        - completed_at
+      properties:
+        attendance_id: { type: string, format: uuid }
+        logbook_id: { type: string, format: uuid }
+        attendance_status: { type: string, const: COMPLETED }
+        logbook_status: { type: string, const: CONFIRMED }
+        source: { $ref: "#/components/schemas/LogbookSource" }
+        checked_out_at: { type: string, format: date-time }
+        completed_at: { type: string, format: date-time }
+
+    PaginationMeta:
+      type: object
+      required: [page, limit, total_items, total_pages]
+      properties:
+        page: { type: integer }
+        limit: { type: integer }
+        total_items: { type: integer }
+        total_pages: { type: integer }
+
+    LaboratoryDetail:
+      type: object
+      required: [lab_id, lab_code, name, status, qr_version, qr_payload]
+      properties:
+        lab_id: { type: string, format: uuid }
+        lab_code: { type: string }
+        name: { type: string }
+        room: { type: string, nullable: true }
+        status: { $ref: "#/components/schemas/AccountStatus" }
+        qr_version: { type: integer }
+        qr_payload: { type: string }
+        qr_rotated_at: { type: string, format: date-time }
+
+    AdminAttendanceItem:
+      allOf:
+        - $ref: "#/components/schemas/AttendanceRecord"
+        - type: object
+          properties:
+            assistant:
+              type: object
+              properties:
+                user_id: { type: string, format: uuid }
+                nim: { type: string }
+                email: { type: string }
+                full_name: { type: string }
+            room: { type: string, nullable: true }
+            logbook:
+              $ref: "#/components/schemas/LogbookDetail"
+              nullable: true
+
+    AdminAttendanceDetail:
+      allOf:
+        - $ref: "#/components/schemas/AdminAttendanceItem"
+        - type: object
+          properties:
+            audit_logs:
+              type: array
+              items:
+                type: object
+                properties:
+                  audit_id: { type: string, format: uuid }
+                  event_type: { type: string }
+                  actor_user_id: { type: string, nullable: true }
+                  metadata: { type: object, additionalProperties: true }
+                  created_at: { type: string, format: date-time }
+
+    AdminLogbookItem:
+      allOf:
+        - $ref: "#/components/schemas/LogbookDetail"
+        - type: object
+          properties:
+            assistant:
+              type: object
+              properties:
+                user_id: { type: string, format: uuid }
+                nim: { type: string }
+                full_name: { type: string }
+            lab:
+              type: object
+              properties:
+                lab_id: { type: string, format: uuid }
+                lab_code: { type: string }
+                lab_name: { type: string }
+                room: { type: string, nullable: true }
+            attendance:
+              type: object
+              properties:
+                business_date: { type: string, format: date }
+                checked_in_at: { type: string, format: date-time }
+                checkout_scanned_at: { type: string, format: date-time, nullable: true }
+                checked_out_at: { type: string, format: date-time, nullable: true }
+                completed_at: { type: string, format: date-time, nullable: true }
+                status: { $ref: "#/components/schemas/AttendanceStatus" }
+
+    AdminSummaryResponse:
+      type: object
+      required: [date, stats, lab_activity, pending_queue, recent_sessions]
+      properties:
+        date: { type: string, format: date }
+        stats:
+          type: object
+          required: [total_sessions, active_count, pending_logbook_count, completed_count, total_labs, active_assistants]
+          properties:
+            total_sessions: { type: integer }
+            active_count: { type: integer }
+            pending_logbook_count: { type: integer }
+            completed_count: { type: integer }
+            total_labs: { type: integer }
+            active_assistants: { type: integer }
+        lab_activity:
+          type: array
+          items:
+            type: object
+            required: [lab_id, lab_code, lab_name, session_count]
+            properties:
+              lab_id: { type: string, format: uuid }
+              lab_code: { type: string }
+              lab_name: { type: string }
+              room: { type: string, nullable: true }
+              session_count: { type: integer }
+        pending_queue:
+          type: array
+          items:
+            $ref: "#/components/schemas/AdminAttendanceItem"
+        recent_sessions:
+          type: array
+          items:
+            $ref: "#/components/schemas/AdminAttendanceItem"
+        system_status:
+          type: object
+          properties:
+            instance_id: { type: string }
+            db_status: { type: string }
+            minio_primary: { type: string }
+            minio_secondary: { type: string }
+            queued_stt_jobs: { type: integer }
+            queued_replication_jobs: { type: integer }
+
+    PublicComponentId:
+      type: string
+      enum:
+        - vm-master
+        - vm1
+        - vm2
+        - vm-router-a
+        - vm-router-b
+        - public-ingress
+        - caddy-master
+        - caddy-vm2
+        - tunnel-master
+        - tunnel-vm2
+        - api-1
+        - api-2
+        - worker-1
+        - worker-2
+        - router-a
+        - router-b
+        - mysql-node1
+        - mysql-node2
+        - mysql-node3
+        - mysql-router-1
+        - mysql-router-2
+        - minio-1
+        - minio-2
+        - monitor-master
+        - monitor-vm1
+        - monitor-vm2
+
+    PublicComponentStatus:
+      type: string
+      enum: [UP, DEGRADED, DOWN, UNKNOWN, UNMONITORED]
+
+    PublicStatusComponent:
+      type: object
+      additionalProperties: false
+      required: [id, status, checkedAt]
+      properties:
+        id:
+          $ref: "#/components/schemas/PublicComponentId"
+        status:
+          $ref: "#/components/schemas/PublicComponentStatus"
+        checkedAt:
+          type: ["string", "null"]
+          format: date-time
+          description: UTC ISO-8601 timestamp or null for UNMONITORED / never-checked components
+
+    PublicStatusResponse:
+      type: object
+      additionalProperties: false
+      required: [updatedAt, components]
+      properties:
+        updatedAt:
+          type: string
+          format: date-time
+          description: UTC ISO-8601 timestamp of snapshot generation
+        components:
+          type: array
+          minItems: 26
+          maxItems: 26
+          items:
+            $ref: "#/components/schemas/PublicStatusComponent"

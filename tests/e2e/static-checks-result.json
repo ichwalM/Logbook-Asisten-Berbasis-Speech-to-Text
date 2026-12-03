@@ -1,0 +1,113 @@
+{
+  "timestamp": "2026-12-02T15:55:53.819Z",
+  "results": [
+    {
+      "name": "security: .gitignore excludes secret files",
+      "status": "PASS",
+      "elapsedMs": 0,
+      "detail": "Verified .gitignore covers infra/staging.env, infra/staging.env.*, tailscale-server*.txt, .env"
+    },
+    {
+      "name": "security: .env.example and infra/staging.env.example exist with placeholders only",
+      "status": "PASS",
+      "elapsedMs": 2,
+      "detail": "Both example templates present and clean of secret token patterns"
+    },
+    {
+      "name": "security: deploy.sh syntax and rsync secret exclusion (--local-preview)",
+      "status": "PASS",
+      "elapsedMs": 163,
+      "detail": "bash -n passed; deploy.sh sync all --dry-run --local-preview excludes infra/staging.env, per-VM env copies & tailscale-server.txt"
+    },
+    {
+      "name": "compose config: docker-compose.local.yml",
+      "status": "PASS",
+      "elapsedMs": 63,
+      "detail": "valid"
+    },
+    {
+      "name": "compose config: infra/compose/vm-master.yml",
+      "status": "PASS",
+      "elapsedMs": 56,
+      "detail": "valid"
+    },
+    {
+      "name": "compose config: infra/compose/vm1.yml",
+      "status": "PASS",
+      "elapsedMs": 56,
+      "detail": "valid"
+    },
+    {
+      "name": "compose config: infra/compose/vm2.yml",
+      "status": "PASS",
+      "elapsedMs": 50,
+      "detail": "valid"
+    },
+    {
+      "name": "compose config: infra/compose/test-innodb-cluster.yml",
+      "status": "PASS",
+      "elapsedMs": 50,
+      "detail": "valid"
+    },
+    {
+      "name": "apps/api: npm run build",
+      "status": "PASS",
+      "elapsedMs": 740,
+      "detail": "build succeeded"
+    },
+    {
+      "name": "apps/api: npm test",
+      "status": "PASS",
+      "elapsedMs": 2816,
+      "detail": "Test Suites: 5 passed, 5 total | Tests:       26 passed, 26 total | Ran all test suites."
+    },
+    {
+      "name": "apps/worker: npm run build",
+      "status": "PASS",
+      "elapsedMs": 866,
+      "detail": "build succeeded"
+    },
+    {
+      "name": "apps/worker: npm test",
+      "status": "PASS",
+      "elapsedMs": 993,
+      "detail": " Test Files  5 passed (5) |       Tests  28 passed (28) |    Duration  641ms (transform 221ms, setup 0ms, collect 466ms, tests 393ms, environment 1ms, prepare 395ms)"
+    },
+    {
+      "name": "apps/admin_web: npm run build",
+      "status": "PASS",
+      "elapsedMs": 2011,
+      "detail": "dist/index.html generated"
+    },
+    {
+      "name": "apps/admin_web: npm test",
+      "status": "PASS",
+      "elapsedMs": 1308,
+      "detail": "admin_web tests passed"
+    },
+    {
+      "name": "infra/monitor: npm test",
+      "status": "PASS",
+      "elapsedMs": 189,
+      "detail": "monitor tests passed"
+    },
+    {
+      "name": "infra/mock-9router: npm test",
+      "status": "PASS",
+      "elapsedMs": 182,
+      "detail": "mock-9router tests passed"
+    },
+    {
+      "name": "apps/mobile_flutter: flutter analyze",
+      "status": "PASS",
+      "elapsedMs": 4618,
+      "detail": "   info • The imported package 'crypto' isn't a dependency of the importing package. Try adding a dependency for 'crypto' in the 'pubspec.yaml' file • tool/staging_m4a_e2e_test.dart:5:8 • depend_on_referenced_packages"
+    },
+    {
+      "name": "apps/mobile_flutter: flutter test",
+      "status": "PASS",
+      "elapsedMs": 5786,
+      "detail": "00:01 +37: All tests passed!"
+    }
+  ]
+}

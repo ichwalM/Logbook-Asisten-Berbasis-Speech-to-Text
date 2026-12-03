@@ -1,0 +1,91 @@
+{
+  "finishedAt": "2026-12-02T18:01:47.660Z",
+  "passed": 14,
+  "failed": 0,
+  "results": [
+    {
+      "name": "security: .gitignore excludes account.md and secret files",
+      "status": "PASS",
+      "elapsedMs": 2,
+      "detail": "Verified .gitignore covers account.md, infra/staging.env, tailscale-server*"
+    },
+    {
+      "name": "security: deploy.sh dry-run excludes account.md, staging.env & tailscale-server.txt",
+      "status": "PASS",
+      "elapsedMs": 161,
+      "detail": "bash -n & --dry-run --local-preview exclude account.md, infra/staging.env & tailscale-server.txt"
+    },
+    {
+      "name": "contract: strict /status/v1 allowlist & Telegram parser self-tests",
+      "status": "PASS",
+      "elapsedMs": 3,
+      "detail": "26-ID allowlist, no-store, URL/error leak rejection, and Telegram parser verified"
+    },
+    {
+      "name": "compose config: docker-compose.local.yml",
+      "status": "PASS",
+      "elapsedMs": 66,
+      "detail": "valid"
+    },
+    {
+      "name": "compose config: infra/compose/vm-master.yml",
+      "status": "PASS",
+      "elapsedMs": 55,
+      "detail": "valid"
+    },
+    {
+      "name": "compose config: infra/compose/vm1.yml",
+      "status": "PASS",
+      "elapsedMs": 53,
+      "detail": "valid"
+    },
+    {
+      "name": "compose config: infra/compose/vm2.yml",
+      "status": "PASS",
+      "elapsedMs": 59,
+      "detail": "valid"
+    },
+    {
+      "name": "compose config: infra/compose/test-innodb-cluster.yml",
+      "status": "PASS",
+      "elapsedMs": 51,
+      "detail": "valid"
+    },
+    {
+      "name": "apps/admin_web: npm run typecheck",
+      "status": "PASS",
+      "elapsedMs": 115,
+      "detail": "typecheck passed"
+    },
+    {
+      "name": "apps/admin_web: npm test",
+      "status": "PASS",
+      "elapsedMs": 1410,
+      "detail": " ✓ src/test/App.test.tsx (4 tests) 447ms |  Test Files  3 passed (3) |       Tests  12 passed (12) |    Duration  1.11s (transform 285ms, setup 80ms, collect 479ms, tests 881ms, environment 586ms, prepare 182ms)"
+    },
+    {
+      "name": "apps/admin_web: npm run build",
+      "status": "PASS",
+      "elapsedMs": 1993,
+      "detail": "dist/index.html built"
+    },
+    {
+      "name": "infra/monitor: npm test",
+      "status": "PASS",
+      "elapsedMs": 546,
+      "detail": "✔ Async Telegram dispatcher does NOT block the probe loop when Telegram is slow or transiently failing (330.530182ms) | ℹ tests 8 | ℹ pass 8 | ℹ fail 0"
+    },
+    {
+      "name": "apps/worker: npm run typecheck && npm run build && npm test",
+      "status": "PASS",
+      "elapsedMs": 2356,
+      "detail": "worker typecheck + build + test passed"
+    },
+    {
+      "name": "frontend screenshots: 6 desktop+mobile PNGs exist and valid",
+      "status": "PASS",
+      "elapsedMs": 4,
+      "detail": "status_normal_desktop.png=673KB, status_normal_mobile.png=878KB, status_outage_desktop.png=724KB, status_outage_mobile.png=837KB, status_stale_desktop.png=687KB, status_stale_mobile.png=870KB"
+    }
+  ]
+}

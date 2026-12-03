@@ -1,0 +1,71 @@
+# Caddyfile — Local E2E Docker Compose Stack
+# Serves built Admin Web SPA at / and load-balances /api/v1/* across api-1 and api-2.
+{
+	auto_https off
+	admin off
+}
+
+:8080 {
+	encode gzip zstd
+
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Ingress-Node "local-caddy"
+	}
+
+	handle /caddy-health {
+		respond "ok" 200
+	}
+
+	# Public live status snapshot (26 stable IDs) — directly served by local monitor
+	# independent of NestJS API & MySQL.
+	handle /status/v1 {
+		@not_get_head not method GET HEAD
+		respond @not_get_head 405
+
+		reverse_proxy {$MONITOR_UPSTREAM_1:monitor:3200} {
+			lb_try_duration 3s
+			lb_try_interval 200ms
+
+			health_uri /status/v1
+			health_interval 5s
+			health_timeout 2s
+			health_status 200
+		}
+	}
+
+	handle /api/v1/* {
+		reverse_proxy api-1:3000 api-2:3000 {
+			lb_policy round_robin
+			lb_try_duration 3s
+			lb_try_interval 200ms
+
+			health_uri /api/v1/health
+			health_interval 3s
+			health_timeout 2s
+			health_status 200
+
+			fail_duration 5s
+			max_fails 1
+			unhealthy_status 500 502 503 504
+		}
+	}
+
+	handle /health {
+		reverse_proxy api-1:3000 api-2:3000 {
+			lb_policy round_robin
+			health_uri /api/v1/health
+			health_interval 3s
+			health_timeout 2s
+			health_status 200
+		}
+	}
+
+	handle {
+		root * /srv/admin_web
+		try_files {path} /index.html
+		file_server
+	}
+}

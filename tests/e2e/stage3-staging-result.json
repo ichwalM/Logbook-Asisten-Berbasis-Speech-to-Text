@@ -1,0 +1,203 @@
+{
+  "startedAt": "2026-12-02T15:56:41.846Z",
+  "finishedAt": "2026-12-02T16:09:14.505Z",
+  "metrics": {
+    "test1": {
+      "envChecks": {
+        "master": {
+          "mode": "600",
+          "keyCount": 17
+        },
+        "vm1": {
+          "mode": "600",
+          "keyCount": 53
+        },
+        "vm2": {
+          "mode": "600",
+          "keyCount": 45
+        }
+      },
+      "totalUsersBeforeTest": 5,
+      "demoAccounts": 0
+    },
+    "vmMasterRam": {
+      "totalMiB": 1967,
+      "usedMiB": 1130,
+      "freeMiB": 104,
+      "availableMiB": 837,
+      "swapTotalMiB": 8191,
+      "swapUsedMiB": 1081,
+      "containers": [
+        {
+          "name": "presensi-monitor-master",
+          "usage": "21.38MiB / 96MiB",
+          "perc": "22.27%"
+        },
+        {
+          "name": "presensi-cloudflared-master",
+          "usage": "0B / 0B",
+          "perc": "0.00%"
+        },
+        {
+          "name": "presensi-caddy-master",
+          "usage": "13.1MiB / 96MiB",
+          "perc": "13.65%"
+        },
+        {
+          "name": "presensi-mysql-node3",
+          "usage": "441.8MiB / 512MiB",
+          "perc": "86.29%"
+        }
+      ]
+    },
+    "test3MysqlFailover": {
+      "initialPrimary": "100.110.1.65",
+      "newPrimary": "100.125.42.2",
+      "promotionMs": 11529,
+      "rejoinMs": 13496
+    },
+    "test4aCaddy": {
+      "masterCounts": {
+        "api-1": 6,
+        "api-2": 6
+      },
+      "vm2Counts": {
+        "api-1": 6,
+        "api-2": 6
+      },
+      "apiFailoverMs": 2994,
+      "apiRejoinMs": 247
+    },
+    "test5Minio": {
+      "revReplMs": 5138,
+      "fwdReplMs": 3018,
+      "sha256": "ef5b114b10eb65d82874177a860177fb7a391fb3f930e419a812425196e99549"
+    },
+    "test6TelegramLive": {
+      "masterSentCount": 2,
+      "vm1SentCount": 2,
+      "clusterHealthyAfterRecovery": true
+    },
+    "test7FlutterHost": {
+      "sttProvider": "router_a",
+      "formatterProvider": "router_a",
+      "finalStatus": "CONFIRMED"
+    }
+  },
+  "tests": [
+    {
+      "id": "test_1",
+      "name": "Deploy code and per-VM env, preserve legacy services, verify VM2 Caddy bind and bootstrap admin",
+      "status": "PASS",
+      "elapsedMs": 12980,
+      "detail": "3 VMs synced (mode=600, keys master=17/vm1=53/vm2=45, no SSH inventory); VM2 Caddy host bind verified; demo accounts=0; bootstrap-admin login OK; legacy container IDs, states and listener baseline matched after tests"
+    },
+    {
+      "id": "test_2",
+      "name": "Test 2 — VM_MASTER RAM budget & container stats while stack is active alongside legacy services",
+      "status": "PASS",
+      "elapsedMs": 3971,
+      "detail": "VM_MASTER Mem total=1967Mi used=1130Mi avail=837Mi (Swap 1081/8191Mi); presensi-monitor-master=21.38MiB / 96MiB, presensi-cloudflared-master=0B / 0B, presensi-caddy-master=13.1MiB / 96MiB, presensi-mysql-node3=441.8MiB / 512MiB"
+    },
+    {
+      "id": "test_3",
+      "name": "Test 3 — Stop current MySQL primary, promote a survivor, write through API, and verify rejoin",
+      "status": "PASS",
+      "elapsedMs": 30757,
+      "detail": "Stopped mysql-node2 (vm2) -> promoted vm1 + API write in 11529ms; rejoined SECONDARY in 13496ms, caught up S3FO-32752, 3/3 ONLINE & 1 PRIMARY"
+    },
+    {
+      "id": "test_4",
+      "name": "Cloudflare public ingress and private Caddy failover",
+      "status": "FAIL",
+      "detail": "Caddy failover passed. Both Cloudflare connectors rejected the tunnel UUID as a run token and the public hostname returned NXDOMAIN.",
+      "checks": [
+        {
+          "id": "test_4a_caddy",
+          "name": "Test 4A — Caddy LB & failover on VM_MASTER (:8080) and VM2 (:18080, internal caddy:8080)",
+          "status": "PASS",
+          "elapsedMs": 26896,
+          "detail": "VM_MASTER LB ({\"api-1\":6,\"api-2\":6}) & VM2 :18080 LB ({\"api-1\":6,\"api-2\":6}) PASS; api-1 failover 2994ms; alternate Caddy outage failover PASS"
+        },
+        {
+          "id": "test_4b_cloudflare",
+          "name": "Test 4B — External Cloudflare Tunnel & staging.farming403.my.id DNS probe",
+          "status": "FAIL",
+          "elapsedMs": 3019,
+          "detail": "BLOCKED (external infra): https://staging.farming403.my.id unreachable (DNS_FAIL:ENOTFOUND; fetch=fetch failed); presensi-cloudflared-master=[Restarting (255) 52 seconds ago | See 'cloudflared tunnel run --help'. | Provided Tunnel token is not valid. | See 'cloudflared tunnel run --help'. | Provided Tunnel token is not valid. | See 'cloudflared tunnel run --help'.], presensi-cloudflared-vm2=[Restarting (255) 19 seconds ago | See 'cloudflared tunnel run --help'. | Provided Tunnel token is not valid. | See 'cloudflared tunnel run --help'. | Provided Tunnel token is not valid. | See 'cloudflared tunnel run --help'.]"
+        }
+      ]
+    },
+    {
+      "id": "test_5",
+      "name": "Test 5 — MinIO failover & async SHA-256 replication (minio-1 down -> minio-2 -> recover; minio-2 down -> minio-1 -> recover)",
+      "status": "PASS",
+      "elapsedMs": 27859,
+      "detail": "minio-1 down -> minio-2 (5138ms reverse repl SHA-256 verified); minio-2 down -> minio-1 (3018ms forward repl SHA-256 verified)"
+    },
+    {
+      "id": "test_6",
+      "name": "Test 6 — Live Telegram Alerts & Recoveries (monitor-master & monitor-vm1 with MONITOR_DRY_RUN=false)",
+      "status": "PASS",
+      "elapsedMs": 120582,
+      "detail": "Real Telegram [monitor][telegram:sent] HTTP 200 verified: VM1 Backend Health (1 ALERT + 1 RECOVERY via monitor-master) & VM_MASTER MySQL Health (1 ALERT + 1 RECOVERY via monitor-vm1); InnoDB 3/3 ONLINE after recovery"
+    },
+    {
+      "id": "test_7",
+      "name": "Android API 34 Flutter / M4A / 9Router A",
+      "status": "PASS",
+      "elapsedMs": 97132,
+      "detail": "Android debug integration on emulator API 34 via SSH to real staging Caddy. M4A SHA-256 verified, STT and formatter router_a, CONFIRMED.",
+      "sha256": "ef5b114b10eb65d82874177a860177fb7a391fb3f930e419a812425196e99549",
+      "sttProvider": "router_a",
+      "formatterProvider": "router_a",
+      "finalStatus": "CONFIRMED",
+      "rawTranscriptLength": 34
+    }
+  ],
+  "summary": {
+    "passed": 6,
+    "failed": 1
+  },
+  "supplementalTests": [
+    {
+      "id": "test_7_host",
+      "name": "Flutter host-side M4A through staging Caddy and 9Router A",
+      "status": "PASS",
+      "elapsedMs": 28184,
+      "detail": "Flutter host test reached CONFIRMED with router_a for both providers."
+    }
+  ],
+  "rollout": {
+    "dryRunRsync": {
+      "master": "PASS",
+      "vm1": "PASS",
+      "vm2": "PASS"
+    },
+    "finalVMs": [
+      {
+        "role": "master",
+        "legacyUnchanged": true,
+        "projectServicesRestored": true
+      },
+      {
+        "role": "vm1",
+        "legacyUnchanged": true,
+        "projectServicesRestored": true
+      },
+      {
+        "role": "vm2",
+        "legacyUnchanged": true,
+        "projectServicesRestored": true
+      }
+    ],
+    "cluster": "3/3 ONLINE, one PRIMARY",
+    "monitorModeAfterBootstrap": "live",
+    "fullVmPowerOff": {
+      "status": "PENDING_MAINTENANCE_WINDOW",
+      "proposedStart": "2026-12-06T01:00:00+08:00",
+      "proposedEnd": "2026-12-06T02:30:00+08:00",
+      "timezone": "Asia/Makassar"
+    }
+  }
+}

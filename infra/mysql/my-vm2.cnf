@@ -1,0 +1,40 @@
+# MySQL 8.0 InnoDB Cluster Member 2 (VM2 — Secondary / Failover Priority 2, Weight 50)
+# Uses group_replication_communication_stack = MYSQL on reported SQL port 3307.
+[mysqld]
+server_id = 2
+port = 3307
+mysqlx_port = 33062
+report_port = 3307
+
+# Character set & engine rules required by InnoDB Cluster
+character_set_server = utf8mb4
+collation_server = utf8mb4_unicode_ci
+default_storage_engine = InnoDB
+disabled_storage_engines = "MyISAM,BLACKHOLE,FEDERATED,ARCHIVE,MEMORY"
+
+# GTID & Binary Logging (mandatory for Group Replication)
+gtid_mode = ON
+enforce_gtid_consistency = ON
+log_bin = mysql-bin
+binlog_format = ROW
+binlog_checksum = NONE
+binlog_transaction_dependency_tracking = WRITESET
+binlog_expire_logs_seconds = 604800
+
+# Group Replication (single-primary mode + MYSQL communication stack on SQL port 3307)
+loose_group_replication_communication_stack = MYSQL
+loose_group_replication_single_primary_mode = ON
+loose_group_replication_enforce_update_everywhere_checks = OFF
+loose_group_replication_member_weight = 50
+loose_group_replication_autorejoin_tries = 3
+
+# Memory & connection tuning for VM2
+innodb_buffer_pool_size = 256M
+innodb_log_buffer_size = 16M
+innodb_redo_log_capacity = 128M
+innodb_flush_log_at_trx_commit = 1
+max_connections = 150
+table_open_cache = 400
+tmp_table_size = 32M
+max_heap_table_size = 32M
+skip_name_resolve = ON

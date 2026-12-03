@@ -1,0 +1,29 @@
+# Input persiapan staging. Simpan salinan berisi nilai asli di luar repo.
+# Konfigurasi deploy akan meneruskan tiap nilai hanya ke container yang memakainya.
+
+# 9Router untuk worker STT di VM1 dan VM2.
+# Isi base URL masing-masing instance sampai /v1, misalnya https://router-a.example.com/v1.
+# Isi ID model STT bahasa Indonesia dan ID model perapian logbook yang aktif di tiap instance.
+NINEROUTER_A_BASE_URL=
+NINEROUTER_A_API_KEY=
+NINEROUTER_A_STT_MODEL=
+NINEROUTER_A_FORMAT_MODEL=
+
+NINEROUTER_B_BASE_URL=
+NINEROUTER_B_API_KEY=
+NINEROUTER_B_STT_MODEL=
+NINEROUTER_B_FORMAT_MODEL=
+
+# Cloudflare untuk VM_MASTER dan VM2. Kedua connector memakai tunnel staging yang sama.
+STAGING_PUBLIC_URL=https://staging.farming403.my.id
+CLOUDFLARE_TUNNEL_TOKEN=
+
+# Bot yang sudah ditambahkan ke grup notifikasi. Dipakai monitor di VM_MASTER dan VM1.
+TELEGRAM_BOT_TOKEN=
+TELEGRAM_CHAT_ID=
+
+# URL clone repo tanpa kredensial dan email akun admin awal.
+DEPLOY_REPO_URL=
+BOOTSTRAP_ADMIN_EMAIL=
+
+# Kredensial MySQL, MinIO, JWT, worker, dan password admin awal disiapkan saat setup.

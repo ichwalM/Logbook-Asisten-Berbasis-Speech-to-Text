@@ -1,0 +1,443 @@
+# ==============================================================================
+# Local End-to-End Distributed Simulation Stack
+# ==============================================================================
+# Simulates the full 3-VM distributed architecture locally on one machine:
+#   - MySQL 8.0 (auto-applies db/migrations/001_init.sql & local-only db/seed.sql) -> :3307
+#   - MinIO #1 (primary) -> :9100 / console :9101 (bucket-scoped app account!)
+#   - MinIO #2 (secondary) -> :9200 / console :9201 (bucket-scoped app account!)
+#   - Mock 9Router A -> :4001 (supports /__control fault injection & /__stats)
+#   - Mock 9Router B -> :4002 (supports /__control fault injection & /__stats)
+#   - NestJS API #1 (INSTANCE_ID=api-1) -> :3101
+#   - NestJS API #2 (INSTANCE_ID=api-2) -> :3102
+#   - Worker STT #1 (PRIMARY_ROUTER=A) -> health :3201
+#   - Worker STT #2 (PRIMARY_ROUTER=B) -> health :3202
+#   - Caddy LB (Admin Web at /, LB /api/v1/* -> api-1 & api-2) -> :8080
+#   - Telegram Monitor (dry-run mode, 3 separate check types) -> health :3210
+# ==============================================================================
+name: presensi-local
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: presensi-local-mysql
+    restart: unless-stopped
+    command:
+      - --default-authentication-plugin=mysql_native_password
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-local_root_pass}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-presensi_asisten}
+      MYSQL_USER: ${MYSQL_APP_USER:-presensi_app}
+      MYSQL_PASSWORD: ${MYSQL_APP_PASSWORD:-local_app_pass}
+    ports:
+      - "127.0.0.1:3307:3306"
+    volumes:
+      - ./db/migrations/001_init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - ./db/seed.sql:/docker-entrypoint-initdb.d/99-seed.sql:ro
+      - local_mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 5s
+      timeout: 3s
+      start_period: 20s
+      retries: 12
+    networks:
+      - local_net
+
+  minio-1:
+    image: pgsty/minio:latest
+    container_name: presensi-local-minio-1
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin123}
+      MINIO_REGION_NAME: ${MINIO_REGION:-us-east-1}
+    ports:
+      - "127.0.0.1:9100:9000"
+      - "127.0.0.1:9101:9001"
+    volumes:
+      - local_minio1_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - local_net
+
+  minio-2:
+    image: pgsty/minio:latest
+    container_name: presensi-local-minio-2
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin123}
+      MINIO_REGION_NAME: ${MINIO_REGION:-us-east-1}
+    ports:
+      - "127.0.0.1:9200:9000"
+      - "127.0.0.1:9201:9001"
+    volumes:
+      - local_minio2_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - local_net
+
+  minio-init:
+    image: pgsty/mc:latest
+    container_name: presensi-local-minio-init
+    restart: "no"
+    depends_on:
+      minio-1:
+        condition: service_healthy
+      minio-2:
+        condition: service_healthy
+    environment:
+      MINIO_ENDPOINTS: http://minio-1:9000 http://minio-2:9000
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin123}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-presensi_audio_local}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-presensi_audio_local_secret_123}
+      MINIO_BUCKET: ${MINIO_BUCKET:-presensi-audio}
+    volumes:
+      - ./infra/minio/init-bucket-policy.sh:/init-bucket-policy.sh:ro
+    entrypoint: ["/bin/sh", "/init-bucket-policy.sh"]
+    networks:
+      - local_net
+
+  mock-9router-a:
+    build:
+      context: ./infra/mock-9router
+      dockerfile: Dockerfile
+    container_name: presensi-local-mock-9router-a
+    restart: unless-stopped
+    environment:
+      PORT: 4001
+      ROUTER_NAME: mock-9router-a
+    ports:
+      - "127.0.0.1:4001:4001"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4001/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+    networks:
+      - local_net
+
+  mock-9router-b:
+    build:
+      context: ./infra/mock-9router
+      dockerfile: Dockerfile
+    container_name: presensi-local-mock-9router-b
+    restart: unless-stopped
+    environment:
+      PORT: 4002
+      ROUTER_NAME: mock-9router-b
+    ports:
+      - "127.0.0.1:4002:4002"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4002/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+    networks:
+      - local_net
+
+  api-1:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    container_name: presensi-local-api-1
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      INSTANCE_ID: api-1
+      CORS_ORIGIN: "*"
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_USER: ${MYSQL_APP_USER:-presensi_app}
+      DB_PASSWORD: ${MYSQL_APP_PASSWORD:-local_app_pass}
+      DB_NAME: ${MYSQL_DATABASE:-presensi_asisten}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-local-dev-jwt-access-secret-change-in-staging-32chars}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-local-dev-jwt-refresh-secret-change-in-staging-32chars}
+      JWT_ACCESS_TTL_SEC: ${JWT_ACCESS_TTL_SEC:-3600}
+      JWT_REFRESH_TTL_SEC: ${JWT_REFRESH_TTL_SEC:-604800}
+      MINIO_PRIMARY_NODE: minio-1
+      MINIO_PRIMARY_ENDPOINT: http://minio-1:9000
+      MINIO_SECONDARY_NODE: minio-2
+      MINIO_SECONDARY_ENDPOINT: http://minio-2:9000
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-presensi_audio_local}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-presensi_audio_local_secret_123}
+      MINIO_BUCKET: ${MINIO_BUCKET:-presensi-audio}
+      MINIO_REGION: ${MINIO_REGION:-us-east-1}
+      MINIO_TIMEOUT_MS: 3000
+    ports:
+      - "127.0.0.1:3101:3000"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/v1/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      start_period: 15s
+      retries: 10
+    networks:
+      - local_net
+
+  api-2:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    container_name: presensi-local-api-2
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      INSTANCE_ID: api-2
+      CORS_ORIGIN: "*"
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_USER: ${MYSQL_APP_USER:-presensi_app}
+      DB_PASSWORD: ${MYSQL_APP_PASSWORD:-local_app_pass}
+      DB_NAME: ${MYSQL_DATABASE:-presensi_asisten}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-local-dev-jwt-access-secret-change-in-staging-32chars}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-local-dev-jwt-refresh-secret-change-in-staging-32chars}
+      JWT_ACCESS_TTL_SEC: ${JWT_ACCESS_TTL_SEC:-3600}
+      JWT_REFRESH_TTL_SEC: ${JWT_REFRESH_TTL_SEC:-604800}
+      MINIO_PRIMARY_NODE: minio-1
+      MINIO_PRIMARY_ENDPOINT: http://minio-1:9000
+      MINIO_SECONDARY_NODE: minio-2
+      MINIO_SECONDARY_ENDPOINT: http://minio-2:9000
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-presensi_audio_local}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-presensi_audio_local_secret_123}
+      MINIO_BUCKET: ${MINIO_BUCKET:-presensi-audio}
+      MINIO_REGION: ${MINIO_REGION:-us-east-1}
+      MINIO_TIMEOUT_MS: 3000
+    ports:
+      - "127.0.0.1:3102:3000"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/v1/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      start_period: 15s
+      retries: 10
+    networks:
+      - local_net
+
+  worker-1:
+    build:
+      context: ./apps/worker
+      dockerfile: Dockerfile
+    container_name: presensi-local-worker-1
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      WORKER_ID: worker-1
+      PRIMARY_ROUTER: A
+      WORKER_HEALTH_PORT: 3100
+      HTTP_USER_AGENT: ${HTTP_USER_AGENT:-PresensiAsistenWorker/1.0 (+https://staging.farming403.my.id)}
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_USER: ${MYSQL_APP_USER:-presensi_app}
+      MYSQL_PASSWORD: ${MYSQL_APP_PASSWORD:-local_app_pass}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-presensi_asisten}
+      MINIO_PRIMARY_NODE_ID: minio-1
+      MINIO_PRIMARY_ENDPOINT: http://minio-1:9000
+      MINIO_SECONDARY_NODE_ID: minio-2
+      MINIO_SECONDARY_ENDPOINT: http://minio-2:9000
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-presensi_audio_local}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-presensi_audio_local_secret_123}
+      MINIO_BUCKET: ${MINIO_BUCKET:-presensi-audio}
+      MINIO_REGION: ${MINIO_REGION:-us-east-1}
+      NINEROUTER_A_BASE_URL: ${NINEROUTER_A_BASE_URL:-http://mock-9router-a:4001/v1}
+      NINEROUTER_A_API_KEY: ${NINEROUTER_A_API_KEY:-local-mock-key-a}
+      NINEROUTER_A_STT_MODEL: ${NINEROUTER_A_STT_MODEL:-gemini/gemini-2.5-flash}
+      NINEROUTER_A_FORMAT_MODEL: ${NINEROUTER_A_FORMAT_MODEL:-gemini/gemini-2.5-flash}
+      ROUTER_A_MODE: ${ROUTER_A_MODE:-live}
+      NINEROUTER_B_BASE_URL: ${NINEROUTER_B_BASE_URL:-http://mock-9router-b:4002/v1}
+      NINEROUTER_B_API_KEY: ${NINEROUTER_B_API_KEY:-local-mock-key-b}
+      NINEROUTER_B_STT_MODEL: ${NINEROUTER_B_STT_MODEL:-mock-whisper-id-b}
+      NINEROUTER_B_FORMAT_MODEL: ${NINEROUTER_B_FORMAT_MODEL:-mock-formatter-id-b}
+      ROUTER_B_MODE: ${ROUTER_B_MODE:-live}
+      WORKER_POLL_INTERVAL_MS: ${WORKER_POLL_INTERVAL_MS:-1000}
+      LEASE_DURATION_SECONDS: ${WORKER_LEASE_SECONDS:-10}
+      WORKER_HEARTBEAT_INTERVAL_SEC: 3
+      STT_TIMEOUT_MS: ${STT_TIMEOUT_MS:-5000}
+      FORMAT_TIMEOUT_MS: ${FORMAT_TIMEOUT_MS:-5000}
+      REPLICATION_RETRY_BASE_MS: 1000
+      REPLICATION_RETRY_MAX_SEC: 5
+    ports:
+      - "127.0.0.1:3201:3100"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+      mock-9router-a:
+        condition: service_healthy
+      mock-9router-b:
+        condition: service_healthy
+    networks:
+      - local_net
+
+  worker-2:
+    build:
+      context: ./apps/worker
+      dockerfile: Dockerfile
+    container_name: presensi-local-worker-2
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      WORKER_ID: worker-2
+      PRIMARY_ROUTER: B
+      WORKER_HEALTH_PORT: 3100
+      HTTP_USER_AGENT: ${HTTP_USER_AGENT:-PresensiAsistenWorker/1.0 (+https://staging.farming403.my.id)}
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_USER: ${MYSQL_APP_USER:-presensi_app}
+      MYSQL_PASSWORD: ${MYSQL_APP_PASSWORD:-local_app_pass}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-presensi_asisten}
+      MINIO_PRIMARY_NODE_ID: minio-1
+      MINIO_PRIMARY_ENDPOINT: http://minio-1:9000
+      MINIO_SECONDARY_NODE_ID: minio-2
+      MINIO_SECONDARY_ENDPOINT: http://minio-2:9000
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-presensi_audio_local}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-presensi_audio_local_secret_123}
+      MINIO_BUCKET: ${MINIO_BUCKET:-presensi-audio}
+      MINIO_REGION: ${MINIO_REGION:-us-east-1}
+      NINEROUTER_A_BASE_URL: ${NINEROUTER_A_BASE_URL:-http://mock-9router-a:4001/v1}
+      NINEROUTER_A_API_KEY: ${NINEROUTER_A_API_KEY:-local-mock-key-a}
+      NINEROUTER_A_STT_MODEL: ${NINEROUTER_A_STT_MODEL:-gemini/gemini-2.5-flash}
+      NINEROUTER_A_FORMAT_MODEL: ${NINEROUTER_A_FORMAT_MODEL:-gemini/gemini-2.5-flash}
+      ROUTER_A_MODE: ${ROUTER_A_MODE:-live}
+      NINEROUTER_B_BASE_URL: ${NINEROUTER_B_BASE_URL:-http://mock-9router-b:4002/v1}
+      NINEROUTER_B_API_KEY: ${NINEROUTER_B_API_KEY:-local-mock-key-b}
+      NINEROUTER_B_STT_MODEL: ${NINEROUTER_B_STT_MODEL:-mock-whisper-id-b}
+      NINEROUTER_B_FORMAT_MODEL: ${NINEROUTER_B_FORMAT_MODEL:-mock-formatter-id-b}
+      ROUTER_B_MODE: ${ROUTER_B_MODE:-live}
+      WORKER_POLL_INTERVAL_MS: ${WORKER_POLL_INTERVAL_MS:-1000}
+      LEASE_DURATION_SECONDS: ${WORKER_LEASE_SECONDS:-10}
+      WORKER_HEARTBEAT_INTERVAL_SEC: 3
+      STT_TIMEOUT_MS: ${STT_TIMEOUT_MS:-5000}
+      FORMAT_TIMEOUT_MS: ${FORMAT_TIMEOUT_MS:-5000}
+      REPLICATION_RETRY_BASE_MS: 1000
+      REPLICATION_RETRY_MAX_SEC: 5
+    ports:
+      - "127.0.0.1:3202:3100"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+      mock-9router-a:
+        condition: service_healthy
+      mock-9router-b:
+        condition: service_healthy
+    networks:
+      - local_net
+
+  caddy:
+    build:
+      context: .
+      dockerfile: infra/caddy/Dockerfile
+      args:
+        VITE_USE_MOCK: "false"
+        VITE_API_BASE_URL: ""
+    container_name: presensi-local-caddy
+    restart: unless-stopped
+    environment:
+      MONITOR_UPSTREAM_1: monitor:3200
+    ports:
+      - "127.0.0.1:${LOCAL_GATEWAY_PORT:-8080}:8080"
+    volumes:
+      - ./infra/caddy/Caddyfile.local:/etc/caddy/Caddyfile:ro
+    depends_on:
+      api-1:
+        condition: service_healthy
+      api-2:
+        condition: service_healthy
+      monitor:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/caddy-health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+    networks:
+      - local_net
+
+  monitor:
+    build:
+      context: ./infra/monitor
+      dockerfile: Dockerfile
+    container_name: presensi-local-monitor
+    restart: unless-stopped
+    environment:
+      MONITOR_NODE_ID: monitor-master
+      MONITOR_SOURCE_NAME: LOCAL-SIM
+      MONITOR_LOCAL_HOST_ID: ""
+      MONITOR_PUBLIC_STATUS_ENABLED: "true"
+      MONITOR_TELEGRAM_ENABLED: "true"
+      MONITOR_STATE_FILE: /data/monitor-state.json
+      MONITOR_INTERNAL_TOKEN: ${MONITOR_INTERNAL_TOKEN:-local-monitor-internal-token}
+      MONITOR_PORT: 3200
+      MONITOR_INTERVAL_SEC: ${MONITOR_INTERVAL_SEC:-5}
+      MONITOR_FAILURE_THRESHOLD: ${MONITOR_FAILURE_THRESHOLD:-3}
+      MONITOR_TIMEOUT_MS: 3000
+      MONITOR_STATUS_MAX_AGE_SEC: 45
+      MONITOR_DRY_RUN: ${MONITOR_DRY_RUN:-true}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      MONITOR_LOCAL_PROBES_JSON: >-
+        [
+          {"id":"vm-master","kind":"tcp","host":"caddy","port":8080},
+          {"id":"vm1","kind":"tcp","host":"api-1","port":3000},
+          {"id":"vm2","kind":"tcp","host":"api-2","port":3000},
+          {"id":"public-ingress","kind":"http","url":"http://caddy:8080/caddy-health"},
+          {"id":"caddy-master","kind":"http","url":"http://caddy:8080/caddy-health"},
+          {"id":"api-1","kind":"http","url":"http://api-1:3000/api/v1/health"},
+          {"id":"api-2","kind":"http","url":"http://api-2:3000/api/v1/health"},
+          {"id":"worker-1","kind":"http","url":"http://worker-1:3100/health/live"},
+          {"id":"worker-2","kind":"http","url":"http://worker-2:3100/health/live"},
+          {"id":"router-a","kind":"http","url":"http://mock-9router-a:4001/health"},
+          {"id":"router-b","kind":"http","url":"http://mock-9router-b:4002/health"},
+          {"id":"mysql-node1","kind":"tcp","host":"mysql","port":3306},
+          {"id":"minio-1","kind":"http","url":"http://minio-1:9000/minio/health/live"},
+          {"id":"minio-2","kind":"http","url":"http://minio-2:9000/minio/health/live"}
+        ]
+    ports:
+      - "127.0.0.1:3210:3200"
+    volumes:
+      - local_monitor_data:/data
+    depends_on:
+      api-1:
+        condition: service_healthy
+      api-2:
+        condition: service_healthy
+    networks:
+      - local_net
+
+networks:
+  local_net:
+    driver: bridge
+
+volumes:
+  local_mysql_data:
+  local_minio1_data:
+  local_minio2_data:
+  local_monitor_data:
